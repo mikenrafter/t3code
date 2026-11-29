@@ -759,7 +759,19 @@ export function buildThreadListV2Items(input: {
     const count = questionCounts.get(
       threadSearchMatchKey({ environmentId: item.thread.environmentId, threadId: item.thread.id }),
     );
-    return count === undefined ? item : { ...item, openQuestionCount: count };
+    const queue = item.thread.workQueue;
+    return {
+      ...item,
+      ...(count === undefined ? {} : { openQuestionCount: count }),
+      ...(queue === undefined
+        ? {}
+        : {
+            workQueueProgress: {
+              done: queue.items.filter(({ status }) => status === "done").length,
+              total: queue.items.length,
+            },
+          }),
+    };
   };
   const now = input.now;
   const pending =
@@ -997,7 +1009,11 @@ export function buildThreadListV2Items(input: {
   }
   return {
     ...(needsYou === undefined ? {} : { needsYou }),
-    items: questionCounts.size === 0 ? items : items.map(withQuestionCount),
+    items: items.map((item) =>
+      questionCounts.size === 0 && item.thread.workQueue === undefined
+        ? item
+        : withQuestionCount(item),
+    ),
     hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
     listedSettledThreads: listedSettled,
     workingCount: orderedWorking.length,

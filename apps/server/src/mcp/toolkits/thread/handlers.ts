@@ -1,6 +1,8 @@
 import {
   type CommandId,
   type RuntimeRequestId,
+  asyncQuestionRequestId,
+  isAsyncQuestionRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
   type RunId,
@@ -111,13 +113,63 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
-const inboxPilotStub = () =>
-  Effect.fail(new OrchestratorMcpFailure({ code: "orchestration_error", message: "Unavailable." }));
+const ownThread = Effect.fn("mcp.ownThread")(function* (target?: ThreadId) {
+  const context = yield* readCaller();
+  if (context.caller === undefined || (target !== undefined && target !== context.caller.id)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "This tool operates only on the calling thread.",
+    });
+  }
+  return { threadId: context.caller.id, threads: context.threads };
+});
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
-  ask_async: McpToolAccess.reads(inboxPilotStub),
-  ask_status: McpToolAccess.reads(inboxPilotStub),
-  t3_work_queue_set: McpToolAccess.reads(inboxPilotStub),
+  ask_async: McpToolAccess.actsAsCaller(
+    Effect.fn("mcp.askAsync")(function* ({ blocking: _blocking, ...question }) {
+      const { threadId, threads } = yield* ownThread();
+      const commandId = yield* newCommandId();
+      const requestId = asyncQuestionRequestId(commandId);
+      yield* threads
+        .dispatch({ type: "thread.ask-async", commandId, threadId, requestId, question })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { requestId };
+    }),
+  ),
+  ask_status: McpToolAccess.readsAsCaller(
+    Effect.fn("mcp.askStatus")(function* ({ requestId }) {
+      const { projection } = yield* readThread(undefined, ["runtimeRequests"]);
+      const request = projection.runtimeRequests.find(
+        (candidate) =>
+          candidate.id === requestId &&
+          isAsyncQuestionRequestId(requestId) &&
+          candidate.kind === "user_input" &&
+          candidate.responseCapability.type === "message",
+      );
+      if (request?.status === "pending") return { status: "open" as const };
+      if (request?.status === "resolved" && request.answers !== undefined)
+        return { status: "answered" as const, answers: request.answers };
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The asynchronous question was not found in this thread.",
+      });
+    }),
+  ),
+  t3_work_queue_set: McpToolAccess.actsAsCaller(
+    Effect.fn("mcp.setWorkQueue")(function* ({ threadId: target, expectedVersion, items }) {
+      const { threadId, threads } = yield* ownThread(target);
+      yield* threads
+        .dispatch({
+          type: "thread.work-queue.set",
+          commandId: yield* newCommandId(),
+          threadId,
+          expectedVersion,
+          items,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { version: expectedVersion + 1, items };
+    }),
+  ),
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;

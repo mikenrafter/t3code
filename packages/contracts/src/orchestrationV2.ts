@@ -1597,6 +1597,12 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 });
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
+export const asyncQuestionRequestId = (commandId: CommandId): RuntimeRequestId =>
+  RuntimeRequestId.make(`ask-async:${commandId}`);
+
+export const isAsyncQuestionRequestId = (requestId: RuntimeRequestId): boolean =>
+  requestId.startsWith("ask-async:");
+
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
   default: Schema.optional(Schema.String),
   id: TrimmedNonEmptyString,
@@ -3917,6 +3923,20 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.ask-async"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    question: OrchestrationV2UserInputQuestion,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.work-queue.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    expectedVersion: NonNegativeInt,
+    items: OrchestrationV2WorkQueue.fields.items,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

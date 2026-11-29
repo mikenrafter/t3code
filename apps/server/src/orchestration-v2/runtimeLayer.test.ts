@@ -367,6 +367,7 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
 
 const makeLayerTest = (
   sqlite: typeof SqlitePersistence.layerMemory | ReturnType<typeof SqlitePersistence.layerFromPath>,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   Layer.mergeAll(
     RuntimeLayer.layer,
@@ -382,7 +383,7 @@ const makeLayerTest = (
     Layer.provideMerge(sqlite),
     Layer.provide(layerCheckpointStoreTest),
     Layer.provide(layerServerConfig),
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(ServerSettings.layerTest(settings)),
     Layer.provide(layerTestProviderInstanceRegistry),
     Layer.provide(layerGitWorkflowTest),
     Layer.provide(layerProjectServiceTest),
@@ -15118,6 +15119,11 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
   },
 );
 
+const inboxPilotSettings = {
+  providerInstances: { [claudeInstanceId]: { driver: "claudeAgent", enabled: true } },
+} as const;
+const layerInboxPilotRuntime = makeLayerTest(SqlitePersistence.layerMemory, inboxPilotSettings);
+
 const layerInboxPilotMcp = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
@@ -15212,7 +15218,9 @@ it.effect(
       const database = path.join(directory, "server.sqlite");
       const runtime = () =>
         layerInboxPilotMcp.pipe(
-          Layer.provideMerge(makeLayerTest(SqlitePersistence.layerFromPath(database))),
+          Layer.provideMerge(
+            makeLayerTest(SqlitePersistence.layerFromPath(database), inboxPilotSettings),
+          ),
         );
       const asking = ThreadId.make("ask-restart-caller");
       const other = ThreadId.make("ask-restart-other");
@@ -15468,7 +15476,7 @@ it.effect("versions and reorders the caller's work queue across a provider chang
       items: ordered,
     });
     assert.isUndefined((yield* orchestrator.getThreadProjection(other)).thread.workQueue);
-  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerTest)))),
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
 );
 
 // why: an answer during active work must use the current provider's steering capability.
@@ -15587,7 +15595,11 @@ it.effect.each([true, false])(
         assert.equal(replies[0]?.runId, after.runs[1]?.id);
         assert.deepEqual(delivery, []);
       }
-    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
+    }).pipe(
+      Effect.provide(
+        layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerInboxPilotRuntime))),
+      ),
+    ),
 );
 
 // why: a queue item must never point to a missing question or disclose another thread's request.
@@ -15627,7 +15639,11 @@ it.effect.each(["missing", "unrelated"] as const)(
         version: 1,
         items: [{ ...item, requestId: owned.requestId }],
       });
-    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
+    }).pipe(
+      Effect.provide(
+        layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerInboxPilotRuntime))),
+      ),
+    ),
 );
 
 // why: a database failure after request authoring begins must leave no partial inbox entry.
@@ -15670,5 +15686,9 @@ it.effect("rolls back ask_async when the question item write fails", () =>
       retried.runtimeRequests.map(({ id }) => id),
       requestId,
     );
-  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
+  }).pipe(
+    Effect.provide(
+      layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerInboxPilotRuntime))),
+    ),
+  ),
 );

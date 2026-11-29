@@ -1,3 +1,4 @@
+import { WorkQueueProgress } from "./ThreadQuestionAndWorkQueue";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -772,6 +773,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
   readonly openQuestionCount?: number;
+  readonly workQueueProgress?: { readonly done: number; readonly total: number } | undefined;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
@@ -1527,6 +1529,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           )}
         </View>
       </View>
+      {props.workQueueProgress ? (
+        <View style={{ paddingLeft: titleTextInset }}>
+          <WorkQueueProgress {...props.workQueueProgress} />
+        </View>
+      ) : null}
       {props.searchMatch ? (
         <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
           <ThreadSearchMatchExcerpt

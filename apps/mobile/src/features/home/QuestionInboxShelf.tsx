@@ -45,7 +45,7 @@ function questionKey({ question }: ShelfEntry): string {
   return JSON.stringify([question.environmentId, question.threadId, question.requestId]);
 }
 
-function AnswerSheet(props: {
+export function AnswerSheet(props: {
   readonly entry: ShelfEntry;
   readonly now: string;
   readonly isOpenRequest: boolean;

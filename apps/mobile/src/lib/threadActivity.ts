@@ -1,3 +1,4 @@
+import { isAsyncQuestionRequestId } from "@t3tools/contracts";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -507,6 +508,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "thread_created" ||
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
+    (item.type === "user_input_request" && isAsyncQuestionRequestId(item.requestId)) ||
     item.type === "secret_request" ||
     item.type === "feedback_request" ||
     item.type === "link_request"

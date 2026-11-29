@@ -5780,5 +5780,16 @@
   "98515f1201b25dcc": "+{count} de plus",
   "5695bcf364c7f316": "Bloquant",
   "a19cd00a1a71c5f2": "Envoyer la réponse",
-  "89fea52c0b2dcd92": "{count, plural, one {{count} question} other {{count} questions}}"
+  "89fea52c0b2dcd92": "{count, plural, one {{count} question} other {{count} questions}}",
+  "8fb530f35f7911c1": "Attend votre réponse",
+  "c85f3fac8c35dd28": "Répondue",
+  "7f7f6116f1c8f3a9": "Fermée",
+  "0733eb31a483525a": "L’agent continue",
+  "6df8cb9f0bea4d95": "Par défaut : {answer}",
+  "29ea79cb3aeabe1a": "Répondre",
+  "9756b09ffd8a55c6": "En cours",
+  "8493a272979423e5": "À faire",
+  "a5f276e0d16cd87f": "File de tâches",
+  "1b82761cf9836fc7": "{done} sur {total}",
+  "6af99accaea17c7b": "{done} tâches terminées sur {total}"
 }

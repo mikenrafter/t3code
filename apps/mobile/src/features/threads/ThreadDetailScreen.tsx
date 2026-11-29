@@ -1,3 +1,5 @@
+import { AnswerSheet } from "../home/QuestionInboxShelf";
+import { questionInboxThreadsAtom } from "../../state/threads";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -439,6 +441,35 @@ function ThreadDetailBody(
   const [composerOwnsKeyboard, setComposerOwnsKeyboard] = useState(false);
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
+  const questionThreads = useAtomValue(questionInboxThreadsAtom);
+  const findQuestion = (requestId: RuntimeRequestId) => {
+    for (const thread of questionThreads) {
+      if (thread.environmentId !== props.environmentId) continue;
+      const question = thread.source.pendingQuestions?.find(
+        (entry) => entry.requestId === requestId,
+      );
+      if (question) {
+        return {
+          thread,
+          question: {
+            ...question,
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+            threadTitle: thread.title,
+          },
+        };
+      }
+    }
+    return null;
+  };
+  const [answeringQuestion, setAnsweringQuestion] = useState<ReturnType<typeof findQuestion>>(null);
+  const openQuestion = (requestId: RuntimeRequestId) =>
+    setAnsweringQuestion(findQuestion(requestId));
+  const closeQuestion = () => setAnsweringQuestion(null);
+  const currentQuestion = answeringQuestion
+    ? findQuestion(answeringQuestion.question.requestId)
+    : null;
+
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
@@ -1515,6 +1546,25 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
+      {answeringQuestion ? (
+        <AnswerSheet
+          key={answeringQuestion.question.requestId}
+          entry={currentQuestion ?? answeringQuestion}
+          now={new Date().toISOString()}
+          isOpenRequest={currentQuestion !== null}
+          onClose={closeQuestion}
+          onAnswered={closeQuestion}
+          onStale={() => {}}
+          onOpenThread={() => {
+            closeQuestion();
+            if (answeringQuestion.thread.id !== props.selectedThread.id)
+              navigation.navigate("Thread", {
+                environmentId: answeringQuestion.thread.environmentId,
+                threadId: answeringQuestion.thread.id,
+              });
+          }}
+        />
+      ) : null}
       <ThreadStreamHaptics threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
@@ -1553,6 +1603,9 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <ThreadFeed
+                  workQueue={props.selectedThread.workQueue}
+                  canOpenQuestion={(requestId) => findQuestion(requestId) !== null}
+                  onOpenQuestion={openQuestion}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}

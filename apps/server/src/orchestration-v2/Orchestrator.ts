@@ -32,7 +32,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
-  type NodeId,
+  NodeId,
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
@@ -673,6 +673,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.ask-async":
+    case "thread.work-queue.set":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -16669,6 +16671,135 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
         break;
+      case "thread.ask-async": {
+        const context = yield* projectionStore
+          .getRunningTurnContext(command.threadId)
+          .pipe(mapDispatchError(command));
+        const ordinal = yield* projectionStore
+          .getNextTurnItemOrdinal(command.threadId)
+          .pipe(mapDispatchError(command));
+        const now = yield* DateTime.now;
+        const nodeId = NodeId.make(`ask-async-node:${command.requestId}`);
+        const runId = context.run?.id ?? null;
+        const providerThreadId = context.providerThread?.id ?? null;
+        const providerTurnId = context.providerTurn?.id ?? null;
+        const parentNodeId = context.run?.rootNodeId ?? null;
+        const write = emit(events, command);
+        const common = {
+          threadId: command.threadId,
+          nodeId,
+          occurredAt: now,
+          ...(runId === null ? {} : { runId }),
+        };
+        yield* write({
+          ...common,
+          type: "node.updated",
+          payload: {
+            id: nodeId,
+            threadId: command.threadId,
+            runId,
+            parentNodeId,
+            rootNodeId: parentNodeId ?? nodeId,
+            kind: "user_input_request",
+            status: "waiting",
+            countsForRun: false,
+            providerThreadId,
+            providerTurnId,
+            nativeItemRef: null,
+            runtimeRequestId: command.requestId,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+        yield* write({
+          ...common,
+          type: "runtime-request.updated",
+          payload: {
+            id: command.requestId,
+            nodeId,
+            providerTurnId,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+        yield* write({
+          ...common,
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make(`ask-async-item:${command.requestId}`),
+            threadId: command.threadId,
+            runId,
+            nodeId,
+            providerThreadId,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "user_input_request",
+            requestId: command.requestId,
+            questions: [command.question],
+            responseMode: "message",
+          },
+        });
+        break;
+      }
+      case "thread.work-queue.set": {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const reject = (cause: string) =>
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          });
+        const version = thread.workQueue?.version ?? 0;
+        if (command.expectedVersion !== version)
+          return yield* reject(
+            `Work queue version is ${version}. Read the current version and retry.`,
+          );
+        if (new Set(command.items.map(({ id }) => id)).size !== command.items.length)
+          return yield* reject("Work queue item IDs must be unique.");
+        for (const item of command.items) {
+          if (
+            item.requestId !== undefined &&
+            (item.status !== "waiting_on_owner" ||
+              !(yield* projectionStore
+                .hasOwnedQuestion(command.threadId, item.requestId)
+                .pipe(mapDispatchError(command))))
+          ) {
+            return yield* reject(
+              "The referenced question was not found or does not belong to this thread or a delegated child.",
+            );
+          }
+        }
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            workQueue: { version: version + 1, items: command.items },
+            updatedAt: now,
+          },
+        });
+        break;
+      }
       case "feedback_request.record":
         yield* dispatchFeedbackRequestRecord(command, events);
         break;

@@ -266,7 +266,7 @@ const AskAsyncTool = Tool.make("ask_async", {
     blocking: Schema.optional(Schema.Literal(false)),
   }),
   success: Schema.Struct({ requestId: RuntimeRequestId }),
-});
+}).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const AskStatusTool = Tool.make("ask_status", {
   ...commandTool,
@@ -276,7 +276,9 @@ const AskStatusTool = Tool.make("ask_status", {
     Schema.Struct({ status: Schema.Literal("open") }),
     Schema.Struct({ status: Schema.Literal("answered"), answers: ProviderUserInputAnswers }),
   ]),
-}).annotate(Tool.Readonly, true);
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorkQueueSetTool = Tool.make("t3_work_queue_set", {
   ...commandTool,
@@ -287,7 +289,7 @@ const WorkQueueSetTool = Tool.make("t3_work_queue_set", {
     items: OrchestrationV2WorkQueue.fields.items,
   }),
   success: OrchestrationV2WorkQueue,
-});
+}).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const ThreadToolkit = Toolkit.make(
   AskAsyncTool,

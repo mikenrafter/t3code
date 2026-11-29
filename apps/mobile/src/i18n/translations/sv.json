@@ -5786,5 +5786,16 @@
   "98515f1201b25dcc": "+{count} till",
   "5695bcf364c7f316": "Blockerar",
   "a19cd00a1a71c5f2": "Skicka svar",
-  "89fea52c0b2dcd92": "{count, plural, one {{count} fråga} other {{count} frågor}}"
+  "89fea52c0b2dcd92": "{count, plural, one {{count} fråga} other {{count} frågor}}",
+  "8fb530f35f7911c1": "Väntar på ditt svar",
+  "c85f3fac8c35dd28": "Besvarad",
+  "7f7f6116f1c8f3a9": "Stängd",
+  "0733eb31a483525a": "Agenten fortsätter arbeta",
+  "6df8cb9f0bea4d95": "Standard: {answer}",
+  "29ea79cb3aeabe1a": "Svara",
+  "9756b09ffd8a55c6": "Pågår",
+  "8493a272979423e5": "Att göra",
+  "a5f276e0d16cd87f": "Uppgiftskö",
+  "1b82761cf9836fc7": "{done} av {total}",
+  "6af99accaea17c7b": "{done} av {total} uppgifter klara"
 }

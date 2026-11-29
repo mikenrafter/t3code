@@ -41,7 +41,7 @@ import {
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, isAsyncQuestionRequestId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
@@ -231,7 +231,10 @@ export function useThreadRequests(
   const activePendingUserInputs = inboxQuestion
     ? [inboxQuestion]
     : (pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs);
-  const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const activePendingUserInput =
+    inboxQuestion ??
+    activePendingUserInputs.find(({ requestId }) => !isAsyncQuestionRequestId(requestId)) ??
+    null;
   const questionServerConfigs = useServerConfigs();
   const attachmentDrafts = useAtomValue(
     questionAttachmentDraftsAtom(

@@ -1,3 +1,9 @@
+import {
+  isAsyncQuestionRequestId,
+  type OrchestrationV2WorkQueue,
+  type RuntimeRequestId,
+} from "@t3tools/contracts";
+import { AsyncQuestionCard, ThreadWorkQueue } from "./ThreadQuestionAndWorkQueue";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -382,6 +388,9 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly workQueue?: OrchestrationV2WorkQueue | undefined;
+  readonly canOpenQuestion?: ((requestId: RuntimeRequestId) => boolean) | undefined;
+  readonly onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
@@ -2012,6 +2021,8 @@ function renderFeedEntry(
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
+    | "canOpenQuestion"
+    | "onOpenQuestion"
     | "threadId"
     | "workspaceRoot"
     | "worktreeSetup"
@@ -2245,6 +2256,23 @@ function renderFeedEntry(
         surfaceColor={props.screenColor}
       />
     );
+  }
+
+  if (entry.type === "activity-group" && entry.activities.length === 1) {
+    const projected = entry.activities[0]?.projectedItem;
+    const item = projected?.item;
+    if (item?.type === "user_input_request" && isAsyncQuestionRequestId(item.requestId)) {
+      return (
+        <AsyncQuestionCard
+          item={item}
+          onAnswer={
+            projected?.visibility === "local" && props.canOpenQuestion?.(item.requestId)
+              ? props.onOpenQuestion
+              : undefined
+          }
+        />
+      );
+    }
   }
 
   if (entry.type === "activity-group" && isSecretRequestActivityGroup(entry)) {
@@ -4293,6 +4321,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
+            canOpenQuestion: props.canOpenQuestion,
+            onOpenQuestion: props.onOpenQuestion,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
             threadId: props.threadId,
@@ -4444,6 +4474,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ListHeaderComponent={
               <>
                 {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {props.workQueue?.items.length && props.canOpenQuestion && props.onOpenQuestion ? (
+                  <ThreadWorkQueue
+                    queue={props.workQueue}
+                    canOpenQuestion={props.canOpenQuestion}
+                    onOpenQuestion={props.onOpenQuestion}
+                  />
+                ) : null}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}

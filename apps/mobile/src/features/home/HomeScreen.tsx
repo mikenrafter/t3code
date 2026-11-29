@@ -561,6 +561,7 @@ export function HomeScreen(props: HomeScreenProps) {
         thread={thread}
         variant={item.item.variant}
         openQuestionCount={item.item.openQuestionCount ?? 0}
+        workQueueProgress={item.item.workQueueProgress}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}

@@ -1,0 +1,152 @@
+import { getQuestionAnswerPreview } from "@t3tools/client-runtime/work-log/user-input";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2WorkQueue,
+  RuntimeRequestId,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import { Pressable, View } from "react-native";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { Button } from "../../components/ui/Button";
+
+export function AsyncQuestionCard(props: {
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+  readonly onAnswer?: ((requestId: RuntimeRequestId) => void) | undefined;
+}) {
+  const gt = useGT();
+  const { item } = props;
+  const waiting = item.status === "waiting" || item.status === "pending";
+  const answer = item.questionAnswer ? getQuestionAnswerPreview(item.questionAnswer) : null;
+  return (
+    <View className="gap-2 rounded-2xl border border-border bg-card p-3">
+      <View className="flex-row flex-wrap items-center justify-between gap-1">
+        <Text className="text-sm font-t3-bold text-foreground">
+          {waiting ? gt("Waiting on you") : item.questionAnswer ? gt("Answered") : gt("Closed")}
+        </Text>
+        {waiting ? (
+          <Text className="text-xs text-foreground-muted">{gt("Agent continues")}</Text>
+        ) : null}
+      </View>
+      {item.questions.map((question) => (
+        <View key={question.id} className="gap-1">
+          <Text className="text-sm text-foreground">{question.question}</Text>
+          {waiting && question.default !== undefined ? (
+            <Text className="text-xs text-foreground-muted">
+              {gt("Default: {answer}", { answer: question.default })}
+            </Text>
+          ) : null}
+        </View>
+      ))}
+      {answer ? <Text className="text-sm text-foreground-muted">{answer}</Text> : null}
+      {waiting && props.onAnswer ? (
+        <Button label={gt("Answer")} tone="text" onPress={() => props.onAnswer?.(item.requestId)} />
+      ) : null}
+    </View>
+  );
+}
+
+const queueIcons = {
+  done: "checkmark.circle.fill",
+  doing: "circle.fill",
+  waiting_on_owner: "questionmark.bubble",
+  todo: "circle",
+} as const;
+
+export function ThreadWorkQueue(props: {
+  readonly queue: OrchestrationV2WorkQueue;
+  readonly canOpenQuestion: (requestId: RuntimeRequestId) => boolean;
+  readonly onOpenQuestion: (requestId: RuntimeRequestId) => void;
+}) {
+  const gt = useGT();
+  const done = props.queue.items.filter(({ status }) => status === "done").length;
+  const labels = {
+    done: gt("Done"),
+    doing: gt("In progress"),
+    waiting_on_owner: gt("Waiting on you"),
+    todo: gt("To do"),
+  };
+  return (
+    <View className="mb-3 gap-2 rounded-2xl border border-border bg-card p-3">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-sm font-t3-bold text-foreground">{gt("Work queue")}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {gt("{done} of {total}", { done: String(done), total: String(props.queue.items.length) })}
+        </Text>
+      </View>
+      {props.queue.items.map(({ id, text, status, requestId }) => {
+        const content = (
+          <>
+            <SymbolView
+              name={queueIcons[status]}
+              size={15}
+              tintColorClassName={
+                status === "waiting_on_owner"
+                  ? "accent-warning-foreground"
+                  : status === "doing"
+                    ? "accent-primary"
+                    : "accent-foreground-muted"
+              }
+            />
+            <Text
+              className={
+                status === "done"
+                  ? "min-w-0 flex-1 text-sm text-foreground-muted line-through"
+                  : "min-w-0 flex-1 text-sm text-foreground"
+              }
+            >
+              {text}
+            </Text>
+            {status === "todo" ? null : (
+              <Text
+                className={
+                  status === "waiting_on_owner"
+                    ? "text-xs text-warning-foreground"
+                    : "text-xs text-foreground-muted"
+                }
+              >
+                {labels[status]}
+              </Text>
+            )}
+          </>
+        );
+        return requestId !== undefined && props.canOpenQuestion(requestId) ? (
+          <Pressable
+            key={id}
+            className="flex-row items-center gap-2 py-1"
+            accessibilityRole="button"
+            onPress={() => props.onOpenQuestion(requestId)}
+          >
+            {content}
+          </Pressable>
+        ) : (
+          <View key={id} className="flex-row items-center gap-2 py-1">
+            {content}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export function WorkQueueProgress(props: { readonly done: number; readonly total: number }) {
+  const gt = useGT();
+  if (props.total === 0) return null;
+  return (
+    <View className="mt-1 gap-1">
+      <Text className="text-xs text-foreground-muted">
+        {gt("{done} of {total} tasks done", {
+          done: String(props.done),
+          total: String(props.total),
+        })}
+      </Text>
+      <View className="h-1 overflow-hidden rounded-full bg-subtle-strong">
+        <View
+          className="h-1 rounded-full bg-primary"
+          style={{ width: `${(props.done / props.total) * 100}%` }}
+        />
+      </View>
+    </View>
+  );
+}

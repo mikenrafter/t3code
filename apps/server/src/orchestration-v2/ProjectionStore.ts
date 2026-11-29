@@ -809,6 +809,10 @@ export interface ProjectionStoreV2Shape {
     OrchestrationV2ThreadProjection["runtimeRequests"][number] | undefined,
     ProjectionStoreV2Error
   >;
+  readonly hasOwnedQuestion: (
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getProviderControlContext: (
     threadId: ThreadId,
     target: ProjectionProviderControlTarget,
@@ -2357,6 +2361,9 @@ function shellFromState(input: {
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
+    ...(input.state.thread.workQueue === undefined
+      ? {}
+      : { workQueue: input.state.thread.workQueue }),
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
@@ -6266,6 +6273,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
+
+    const hasOwnedQuestion: ProjectionStoreV2Shape["hasOwnedQuestion"] = (threadId, requestId) =>
+      sql<{ readonly payload_json: string }>`
+        SELECT request.payload_json
+        FROM orchestration_v2_projection_runtime_requests request
+        JOIN orchestration_v2_projection_threads thread ON thread.thread_id = request.thread_id
+        WHERE request.runtime_request_id = ${requestId}
+          AND request.kind = 'user_input' AND request.status IN ('pending', 'resolved')
+          AND thread.deleted_at IS NULL
+          AND (
+            request.thread_id = ${threadId}
+            OR (
+              json_extract(thread.payload_json, '$.lineage.parentThreadId') = ${threadId}
+              AND json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            )
+          )
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items item
+            WHERE item.thread_id = request.thread_id AND item.node_id = request.node_id
+              AND item.type = 'user_input_request'
+              AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
+          )
+      `.pipe(
+        Effect.flatMap((rows) =>
+          rows[0] === undefined
+            ? Effect.succeed(false)
+            : decodeRuntimeRequestPayload(rows[0].payload_json).pipe(
+                Effect.map(
+                  (request) => request.status === "pending" || request.answers !== undefined,
+                ),
+              ),
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
 
     const getProviderControlContext: ProjectionStoreV2Shape["getProviderControlContext"] = (
       threadId,
@@ -10323,6 +10364,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
+      hasOwnedQuestion: readOnReader(hasOwnedQuestion),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
