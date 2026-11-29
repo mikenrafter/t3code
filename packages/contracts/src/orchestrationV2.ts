@@ -1602,6 +1602,16 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
 
+export interface OrchestrationV2PendingQuestion {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+  readonly requestId: RuntimeRequestId;
+  readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+  readonly kind: "blocking" | "async";
+  readonly createdAt: DateTime.Utc;
+}
+
 const OrchestrationV2PlanArtifactBaseFields = {
   id: PlanId,
   threadId: ThreadId,

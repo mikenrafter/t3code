@@ -1986,3 +1986,54 @@ describe("queued messages keep a settled thread active", () => {
     expect(layout.settledCount).toBe(1);
   });
 });
+
+// why: an approval can own the row status while two separate questions need their own entries.
+// catches: deriving question counts from the shell or grouping identical IDs across environments.
+it("models Needs you and question counts independently of each thread's approval status", () => {
+  const threadId = ThreadId.make("inbox-shared-thread-id");
+  const childId = ThreadId.make("inbox-child");
+  const linkedEnvironmentId = EnvironmentId.make("inbox-linked-server");
+  const local = makeThread({ id: threadId, title: "Local", hasPendingApprovals: true });
+  const linked = makeThread({ id: threadId, title: "Linked", environmentId: linkedEnvironmentId });
+  const child = makeThread({
+    id: childId,
+    title: "Child",
+    lineage: { parentThreadId: threadId, rootThreadId: threadId, relationshipToParent: "subagent" },
+  });
+  const question = (thread: EnvironmentThreadShell, id: string) => ({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+    threadTitle: thread.title,
+    requestId: RuntimeRequestId.make(id),
+    questions: [{ id, header: "Scope", question: "Which scope?", options: [] }],
+    kind: "blocking" as const,
+    createdAt: DateTime.makeUnsafe(0),
+  });
+  const entries = [
+    question(local, "scope"),
+    question(local, "target"),
+    question(child, "child"),
+    question(linked, "scope"),
+  ];
+  const layout = buildThreadListV2Items({
+    threads: [local, linked, child],
+    pendingQuestions: entries,
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  });
+  const localRow = layout.items.find(
+    (row) => row.thread.environmentId === environmentId && row.thread.id === threadId,
+  );
+  const linkedRow = layout.items.find((row) => row.thread.environmentId === linkedEnvironmentId);
+  expect(resolveThreadListV2Status(local)).toBe("approval");
+  expect({
+    needsYou: layout.needsYou,
+    localQuestions: localRow?.openQuestionCount,
+    linkedQuestions: linkedRow?.openQuestionCount,
+  }).toEqual({
+    needsYou: entries,
+    localQuestions: 2,
+    linkedQuestions: 1,
+  });
+});

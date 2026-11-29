@@ -26,6 +26,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2UserInputQuestion,
   ProjectId,
   type PullRequestCheck,
   type PullRequestDetail,
@@ -2351,17 +2352,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     threadId: ThreadId,
     runId: RunId | null,
     responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+    fixture?: {
+      readonly key: string;
+      readonly createdAt: DateTime.Utc;
+      readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+    },
   ) {
     const eventSink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    const requestId = RuntimeRequestId.make(`${threadId}:request`);
-    const nodeId = NodeId.make(`${threadId}:node`);
-    const itemId = TurnItemId.make(`${threadId}:item`);
+    const now = fixture?.createdAt ?? (yield* DateTime.now);
+    const key = fixture === undefined ? threadId : `${threadId}:${fixture.key}`;
+    const requestId = RuntimeRequestId.make(`${key}:request`);
+    const nodeId = NodeId.make(`${key}:node`);
+    const itemId = TurnItemId.make(`${key}:item`);
     yield* eventSink.write({
-      commandId: CommandId.make(`${threadId}:seed`),
+      commandId: CommandId.make(`${key}:seed`),
       events: [
         {
-          id: EventId.make(`${threadId}:node-event`),
+          id: EventId.make(`${key}:node-event`),
           type: "node.updated",
           threadId,
           nodeId,
@@ -2385,7 +2392,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:request-event`),
+          id: EventId.make(`${key}:request-event`),
           type: "runtime-request.updated",
           threadId,
           nodeId,
@@ -2403,7 +2410,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:item-event`),
+          id: EventId.make(`${key}:item-event`),
           type: "turn-item.updated",
           threadId,
           nodeId,
@@ -2425,7 +2432,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             completedAt: null,
             updatedAt: now,
             requestId,
-            questions: [
+            questions: fixture?.questions ?? [
               { id: "color", header: "Color", question: "Which color?", options: [] },
               {
                 id: "sizes",
@@ -2448,6 +2455,267 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     });
     return { requestId, nodeId, itemId };
   });
+
+  // why: request cardinality and viewer visibility are independent of shell row cardinality.
+  // catches: listing only the winning shell summary, or including all local threads.
+  it.effect("lists visible question requests in blocking-first, oldest-first order", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const environmentId = EnvironmentId.make("inbox-server");
+      const parentId = ThreadId.make("inbox-parent");
+      const childId = ThreadId.make("inbox-delegated-child");
+      const settledId = ThreadId.make("inbox-settled");
+      const hiddenId = ThreadId.make("inbox-hidden");
+      const create = (threadId: ThreadId, title: string) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("inbox-project"),
+          title,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+      yield* create(parentId, "Parent");
+      yield* create(settledId, "Settled");
+      yield* create(hiddenId, "Hidden");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("inbox-settle"),
+        threadId: settledId,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("inbox-child-created"),
+            type: "thread.created",
+            threadId: childId,
+            occurredAt: parent.createdAt,
+            payload: {
+              ...parent,
+              id: childId,
+              title: "Delegated child",
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parentId,
+                rootThreadId: parentId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+
+      const question = (id: string, header: string, prompt: string) => ({
+        id,
+        header,
+        question: prompt,
+        options: [{ label: "Proceed", description: "Continue with the current plan" }],
+      });
+      const time = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 29, 0, minute));
+      const blocking = {
+        type: "live",
+        providerSessionId: ProviderSessionId.make("inbox-provider-session"),
+      } as const;
+      const async = { type: "message" } as const;
+      const newerQuestion = question("platform", "Platform", "Which platform?");
+      const olderQuestion = question("target", "Target", "Which target?");
+      const secondQuestion = question("scope", "Scope", "Which scope?");
+      const settledQuestion = question("logs", "Logs", "Keep the logs?");
+      const newer = yield* seedPendingQuestion(parentId, null, blocking, {
+        key: "newer",
+        createdAt: time(4),
+        questions: [newerQuestion],
+      });
+      const older = yield* seedPendingQuestion(childId, null, blocking, {
+        key: "older",
+        createdAt: time(3),
+        questions: [olderQuestion],
+      });
+      const second = yield* seedPendingQuestion(parentId, null, async, {
+        key: "second",
+        createdAt: time(2),
+        questions: [secondQuestion],
+      });
+      const settled = yield* seedPendingQuestion(settledId, null, async, {
+        key: "settled",
+        createdAt: time(1),
+        questions: [settledQuestion],
+      });
+      const hidden = yield* seedPendingQuestion(hiddenId, null, blocking, {
+        key: "hidden",
+        createdAt: time(0),
+        questions: [question("secret-scope", "Scope", "Which private scope?")],
+      });
+      const newerRequest = (yield* orchestrator.getThreadProjection(parentId)).runtimeRequests.find(
+        (request) => request.id === newer.requestId,
+      )!;
+      const approvalId = RuntimeRequestId.make("inbox-approval");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("inbox-approval-opened"),
+            type: "runtime-request.updated",
+            threadId: parentId,
+            nodeId: newer.nodeId,
+            occurredAt: time(5),
+            payload: { ...newerRequest, id: approvalId, kind: "command", createdAt: time(5) },
+          },
+        ],
+      });
+      assert.equal((yield* store.getThreadShell(parentId))?.pendingRuntimeRequest?.id, approvalId);
+      assert.equal((yield* store.getThreadShell(settledId))?.settledOverride, "settled");
+
+      const visibleThreadIds = new Set([parentId, childId, settledId]);
+      const list = () => store.listPendingQuestions({ environmentId, visibleThreadIds });
+      const initial = yield* list();
+      const hiddenViewer = yield* store.listPendingQuestions({
+        environmentId,
+        visibleThreadIds: new Set([hiddenId]),
+      });
+
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("inbox-answer-second"),
+        threadId: parentId,
+        requestId: second.requestId,
+        answers: { scope: "Proceed" },
+      });
+      const afterAnswer = yield* list();
+      yield* orchestrator.dispatch({
+        type: "thread.user-input.dismiss",
+        commandId: CommandId.make("inbox-dismiss-settled"),
+        threadId: settledId,
+        requestId: settled.requestId,
+      });
+      const afterDismiss = yield* list();
+      assert.equal((yield* store.getThreadShell(parentId))?.pendingRuntimeRequest?.id, approvalId);
+      assert.deepEqual(
+        {
+          initial,
+          hiddenViewer: hiddenViewer.map((entry) => entry.requestId),
+          afterAnswer: afterAnswer.map((entry) => entry.requestId),
+          afterDismiss: afterDismiss.map((entry) => entry.requestId),
+        },
+        {
+          initial: [
+            {
+              environmentId,
+              threadId: childId,
+              threadTitle: "Delegated child",
+              requestId: older.requestId,
+              questions: [olderQuestion],
+              kind: "blocking",
+              createdAt: time(3),
+            },
+            {
+              environmentId,
+              threadId: parentId,
+              threadTitle: "Parent",
+              requestId: newer.requestId,
+              questions: [newerQuestion],
+              kind: "blocking",
+              createdAt: time(4),
+            },
+            {
+              environmentId,
+              threadId: settledId,
+              threadTitle: "Settled",
+              requestId: settled.requestId,
+              questions: [settledQuestion],
+              kind: "async",
+              createdAt: time(1),
+            },
+            {
+              environmentId,
+              threadId: parentId,
+              threadTitle: "Parent",
+              requestId: second.requestId,
+              questions: [secondQuestion],
+              kind: "async",
+              createdAt: time(2),
+            },
+          ],
+          hiddenViewer: [hidden.requestId],
+          afterAnswer: [older.requestId, newer.requestId, settled.requestId],
+          afterDismiss: [older.requestId, newer.requestId],
+        },
+      );
+    }),
+  );
+
+  // why: independent command IDs must agree on one persisted answer and one delivery.
+  // catches: duplicate delivery or a generic dispatch error for the losing and late clients.
+  it.effect(
+    "keeps one answer when clients race and tells later clients it was already answered",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("inbox-answer-race");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("inbox-answer-race-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("inbox-answer-race-project"),
+          title: "Racing answers",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+        const respond = (client: string, color: string) =>
+          orchestrator
+            .dispatch({
+              type: "runtime-request.respond",
+              commandId: CommandId.make(`inbox-answer-${client}`),
+              threadId,
+              requestId,
+              answers: { color, sizes: ["Small"] },
+            })
+            .pipe(Effect.result);
+        const colors = ["Blue", "Red"];
+        const results = yield* Effect.forEach(colors, (color) => respond(color, color), {
+          concurrency: "unbounded",
+        });
+        const winner = colors.filter((_, index) => results[index]?._tag === "Success");
+        const late = yield* respond("late", "Green");
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(winner, 1);
+        assert.deepEqual(
+          projection.runtimeRequests.map((request) => [
+            request.id,
+            request.status,
+            request.answers,
+          ]),
+          [[requestId, "resolved", { color: winner[0], sizes: ["Small"] }]],
+        );
+        assert.deepEqual(
+          projection.messages.map((message) => message.text),
+          [`Which color?\n${winner[0]}\n\nWhich sizes?\nSmall`],
+        );
+        const staleResults = [...results, late].flatMap((result) =>
+          result._tag === "Failure" ? [result.failure] : [],
+        );
+        assert.lengthOf(staleResults, 2);
+        for (const stale of staleResults) {
+          const cause = stale._tag === "OrchestratorDispatchError" ? stale.cause : null;
+          const message = typeof cause === "string" ? cause : stale.message;
+          assert.match(message, /already answered/i);
+        }
+      }),
+  );
 
   it.effect.each([
     { trigger: "startup", scope: "run" },
