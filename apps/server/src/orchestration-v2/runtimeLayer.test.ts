@@ -379,7 +379,7 @@ const makeLayerTest = (
   ).pipe(
     Layer.provide(McpSessionRegistryTestkit.layer),
     Layer.provide(McpProviderSessions.layer),
-    Layer.provide(sqlite),
+    Layer.provideMerge(sqlite),
     Layer.provide(layerCheckpointStoreTest),
     Layer.provide(layerServerConfig),
     Layer.provide(ServerSettings.layerTest()),
@@ -1411,6 +1411,114 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(layerPlatformTest),
 );
 
+const seedPendingQuestion = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  runId: RunId | null,
+  responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+  fixture?: {
+    readonly key: string;
+    readonly createdAt: DateTime.Utc;
+    readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+  },
+) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const now = fixture?.createdAt ?? (yield* DateTime.now);
+  const key = fixture === undefined ? threadId : `${threadId}:${fixture.key}`;
+  const requestId = RuntimeRequestId.make(`${key}:request`);
+  const nodeId = NodeId.make(`${key}:node`);
+  const itemId = TurnItemId.make(`${key}:item`);
+  yield* eventSink.write({
+    commandId: CommandId.make(`${key}:seed`),
+    events: [
+      {
+        id: EventId.make(`${key}:node-event`),
+        type: "node.updated",
+        threadId,
+        nodeId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "user_input_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: requestId,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      },
+      {
+        id: EventId.make(`${key}:request-event`),
+        type: "runtime-request.updated",
+        threadId,
+        nodeId,
+        occurredAt: now,
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability,
+          createdAt: now,
+          resolvedAt: null,
+        },
+      },
+      {
+        id: EventId.make(`${key}:item-event`),
+        type: "turn-item.updated",
+        threadId,
+        nodeId,
+        occurredAt: now,
+        payload: {
+          id: itemId,
+          type: "user_input_request",
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          requestId,
+          questions: fixture?.questions ?? [
+            { id: "color", header: "Color", question: "Which color?", options: [] },
+            {
+              id: "sizes",
+              header: "Sizes",
+              question: "Which sizes?",
+              options: [],
+              multiSelect: true,
+            },
+            {
+              id: "note",
+              header: "Note",
+              question: "Anything else?",
+              options: [],
+              required: false,
+            },
+          ],
+        },
+      },
+    ],
+  });
+  return { requestId, nodeId, itemId };
+});
+
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
   const seedFailingRollbackThread = (name: string) =>
     Effect.gen(function* () {
@@ -2362,114 +2470,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.deepEqual(order, ["idle coordinator woken", "busy coordinator's lock released"]);
     }),
   );
-
-  const seedPendingQuestion = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    runId: RunId | null,
-    responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
-    fixture?: {
-      readonly key: string;
-      readonly createdAt: DateTime.Utc;
-      readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
-    },
-  ) {
-    const eventSink = yield* EventSink.EventSinkV2;
-    const now = fixture?.createdAt ?? (yield* DateTime.now);
-    const key = fixture === undefined ? threadId : `${threadId}:${fixture.key}`;
-    const requestId = RuntimeRequestId.make(`${key}:request`);
-    const nodeId = NodeId.make(`${key}:node`);
-    const itemId = TurnItemId.make(`${key}:item`);
-    yield* eventSink.write({
-      commandId: CommandId.make(`${key}:seed`),
-      events: [
-        {
-          id: EventId.make(`${key}:node-event`),
-          type: "node.updated",
-          threadId,
-          nodeId,
-          occurredAt: now,
-          payload: {
-            id: nodeId,
-            threadId,
-            runId,
-            parentNodeId: null,
-            rootNodeId: nodeId,
-            kind: "user_input_request",
-            status: "waiting",
-            countsForRun: false,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            runtimeRequestId: requestId,
-            checkpointScopeId: null,
-            startedAt: now,
-            completedAt: null,
-          },
-        },
-        {
-          id: EventId.make(`${key}:request-event`),
-          type: "runtime-request.updated",
-          threadId,
-          nodeId,
-          occurredAt: now,
-          payload: {
-            id: requestId,
-            nodeId,
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "user_input",
-            status: "pending",
-            responseCapability,
-            createdAt: now,
-            resolvedAt: null,
-          },
-        },
-        {
-          id: EventId.make(`${key}:item-event`),
-          type: "turn-item.updated",
-          threadId,
-          nodeId,
-          occurredAt: now,
-          payload: {
-            id: itemId,
-            type: "user_input_request",
-            threadId,
-            runId,
-            nodeId,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 0,
-            status: "waiting",
-            title: null,
-            startedAt: now,
-            completedAt: null,
-            updatedAt: now,
-            requestId,
-            questions: fixture?.questions ?? [
-              { id: "color", header: "Color", question: "Which color?", options: [] },
-              {
-                id: "sizes",
-                header: "Sizes",
-                question: "Which sizes?",
-                options: [],
-                multiSelect: true,
-              },
-              {
-                id: "note",
-                header: "Note",
-                question: "Anything else?",
-                options: [],
-                required: false,
-              },
-            ],
-          },
-        },
-      ],
-    });
-    return { requestId, nodeId, itemId };
-  });
 
   // why: request cardinality and viewer visibility are independent of shell row cardinality.
   // catches: listing only the winning shell summary, or including all local threads.
@@ -15183,15 +15183,17 @@ const createInboxPilotThread = Effect.fnUntraced(function* (threadId: ThreadId) 
   });
 });
 
+const inboxPilotQuestion = {
+  id: "platform",
+  header: "Platform",
+  question: "Which platform?",
+  options: [{ label: "Android", description: "Run Android checks" }],
+  default: "Android",
+  blocking: false,
+};
+
 const askPilotQuestion = Effect.fnUntraced(function* (threadId: ThreadId) {
-  const result = yield* callInboxPilotTool(threadId, "ask_async", {
-    id: "platform",
-    header: "Platform",
-    question: "Which platform?",
-    options: [{ label: "Android", description: "Run Android checks" }],
-    default: "Android",
-    blocking: false,
-  });
+  const result = yield* callInboxPilotTool(threadId, "ask_async", inboxPilotQuestion);
   assert.strictEqual(result.isError === true, false, JSON.stringify(result.content));
   return yield* Schema.decodeUnknownEffect(ThreadToolkit.tools.ask_async.successSchema)(
     result.structuredContent,
@@ -15346,6 +15348,37 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+const startInboxPilotRun = Effect.fnUntraced(function* (caller: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`${caller}:work`),
+    threadId: caller,
+    messageId: MessageId.make(`${caller}:message`),
+    text: "Manage the work queue.",
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+    dispatchMode: { type: "start_immediately" },
+  });
+  const run = (yield* orchestrator.getThreadProjection(caller)).runs[0]!;
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`${caller}:started`),
+        type: "run.updated",
+        threadId: caller,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "running", startedAt: now },
+      },
+    ],
+  });
+  return run;
+});
+
 // why: an old or foreign writer must not overwrite ordered work owned by the current thread.
 // catches: last-write-wins, arbitrary thread targeting, or provider-session-local persistence.
 it.effect("versions and reorders the caller's work queue across a provider change", () =>
@@ -15356,34 +15389,9 @@ it.effect("versions and reorders the caller's work queue across a provider chang
     const other = ThreadId.make("inbox-work-queue-other");
     yield* createInboxPilotThread(threadId);
     yield* createInboxPilotThread(other);
-    const sink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    for (const caller of [threadId, other]) {
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`${caller}:work`),
-        threadId: caller,
-        messageId: MessageId.make(`${caller}:message`),
-        text: "Manage the work queue.",
-        attachments: [],
-        createdBy: "user",
-        creationSource: "web",
-        dispatchMode: { type: "start_immediately" },
-      });
-      const run = (yield* orchestrator.getThreadProjection(caller)).runs[0]!;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make(`${caller}:started`),
-            type: "run.updated",
-            threadId: caller,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "running", startedAt: now },
-          },
-        ],
-      });
-    }
+    yield* startInboxPilotRun(threadId);
+    yield* startInboxPilotRun(other);
+    const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
     const opened = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
       expectedVersion: 0,
       items: [
@@ -15393,7 +15401,7 @@ it.effect("versions and reorders the caller's work queue across a provider chang
           id: "scope",
           text: "Confirm scope",
           status: "waiting_on_owner",
-          requestId: RuntimeRequestId.make("scope-question"),
+          requestId,
         },
       ],
     });
@@ -15405,7 +15413,7 @@ it.effect("versions and reorders the caller's work queue across a provider chang
         id: "scope",
         text: "Confirm scope",
         status: "waiting_on_owner",
-        requestId: RuntimeRequestId.make("scope-question"),
+        requestId,
       },
       { id: "review", text: "Review the diff", status: "done" },
     ] as const;
@@ -15428,6 +15436,8 @@ it.effect("versions and reorders the caller's work queue across a provider chang
     });
     assert.isTrue(foreign.isError);
     const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
     yield* sink.write({
       events: [
         {
@@ -15541,13 +15551,11 @@ it.effect.each([true, false])(
           },
         ],
       });
-      const sessionSpy = vi
-        .spyOn(sessions, "get")
-        .mockReturnValue(
-          Effect.succeedSome({
-            providerSession,
-          } as ProviderAdapter.ProviderAdapterV2SessionRuntime),
-        );
+      const sessionSpy = vi.spyOn(sessions, "get").mockReturnValue(
+        Effect.succeedSome({
+          providerSession,
+        } as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+      );
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
 
       const { requestId } = yield* askPilotQuestion(threadId);
@@ -15580,4 +15588,87 @@ it.effect.each([true, false])(
         assert.deepEqual(delivery, []);
       }
     }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
+);
+
+// why: a queue item must never point to a missing question or disclose another thread's request.
+// catches: accepting arbitrary request IDs, or mutating the queue before validating the reference.
+it.effect.each(["missing", "unrelated"] as const)(
+  "rejects a work queue reference to a %s question",
+  (reference) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const owner = ThreadId.make(`queue-reference-owner:${reference}`);
+      const other = ThreadId.make(`queue-reference-other:${reference}`);
+      yield* createInboxPilotThread(owner);
+      yield* startInboxPilotRun(owner);
+      yield* createInboxPilotThread(other);
+      const owned = yield* seedPendingQuestion(owner, null, { type: "message" });
+      const foreign = yield* seedPendingQuestion(other, null, { type: "message" });
+      const missing = RuntimeRequestId.make("queue-reference-not-created");
+      const item = { id: "scope", text: "Confirm scope", status: "waiting_on_owner" };
+      const requestId = reference === "missing" ? missing : foreign.requestId;
+      const rejected = yield* callInboxPilotTool(owner, "t3_work_queue_set", {
+        expectedVersion: 0,
+        items: [{ ...item, requestId }],
+      });
+      assert.isTrue(rejected.isError);
+      assert.match(JSON.stringify(rejected.content), /(?:question|requestId)/i);
+      assert.match(
+        JSON.stringify(rejected.content),
+        /(?:not found|missing|invalid|belong|owned|unavailable to)/i,
+      );
+      assert.isUndefined((yield* orchestrator.getThreadProjection(owner)).thread.workQueue);
+
+      const accepted = yield* callInboxPilotTool(owner, "t3_work_queue_set", {
+        expectedVersion: 0,
+        items: [{ ...item, requestId: owned.requestId }],
+      });
+      assert.deepEqual(accepted.structuredContent, {
+        version: 1,
+        items: [{ ...item, requestId: owned.requestId }],
+      });
+    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
+);
+
+// why: a database failure after request authoring begins must leave no partial inbox entry.
+// catches: committing the request or node separately from its question item.
+it.effect("rolls back ask_async when the question item write fails", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("ask-atomicity-caller");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const before = yield* orchestrator.getThreadProjection(threadId);
+    const beforeSequence = yield* orchestrator.getThreadEventSequence(threadId);
+
+    yield* sql`CREATE TRIGGER inbox_reject_question_item
+      BEFORE INSERT ON orchestration_v2_projection_turn_items
+      WHEN NEW.type = 'user_input_request'
+      BEGIN
+        SELECT RAISE(ABORT, 'inbox test rejected question item');
+      END`;
+    const control = yield* seedPendingQuestion(threadId, null, { type: "message" }).pipe(
+      Effect.result,
+    );
+    assert.nestedInclude(control, {
+      "failure.cause.eventType": "turn-item.updated",
+      "failure.cause.cause.reason.cause.errcode": 1811,
+    });
+    const rejected = yield* callInboxPilotTool(threadId, "ask_async", inboxPilotQuestion);
+    assert.isTrue(rejected.isError);
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(after.runtimeRequests, before.runtimeRequests);
+    assert.deepEqual(after.nodes, before.nodes);
+    assert.deepEqual(after.turnItems, before.turnItems);
+    assert.equal(yield* orchestrator.getThreadEventSequence(threadId), beforeSequence);
+
+    yield* sql`DROP TRIGGER inbox_reject_question_item`;
+    const { requestId } = yield* askPilotQuestion(threadId);
+    const retried = yield* orchestrator.getThreadProjection(threadId);
+    assert.include(
+      retried.runtimeRequests.map(({ id }) => id),
+      requestId,
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
 );
