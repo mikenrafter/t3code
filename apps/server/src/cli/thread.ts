@@ -16,7 +16,10 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -246,6 +249,77 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+const PersistedMcpSession = Schema.Struct({
+  sessionId: Schema.String,
+  token: Schema.String,
+  expiresAt: Schema.String,
+});
+const decodePersistedMcpSession = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PersistedMcpSession),
+);
+const encodePersistedMcpSession = Schema.encodeEffect(Schema.fromJsonString(PersistedMcpSession));
+/** Set by the wrapper of a long-lived caller such as a recovery daemon. */
+const RecoveryAuthPath = Config.String("T3_RECOVERY_AUTH_PATH").pipe(
+  Config.option,
+  Config.map(Option.filter((path) => path !== "")),
+);
+
+/**
+ * The stored session in `text` when it still has more than a minute left.
+ * The recovery daemon keeps one session so that a launch it retries after a
+ * crash runs as the same client.
+ */
+export const usablePersistedMcpSession = (text: string, nowMs: number) =>
+  Option.filter(decodePersistedMcpSession(text), (session) => {
+    const expiresAt = Date.parse(session.expiresAt);
+    return Number.isFinite(expiresAt) && expiresAt > nowMs + 60_000;
+  });
+
+/**
+ * Reuses the MCP session stored at `authPath`, or issues one and stores it
+ * (mode 0600, written to a temporary file and renamed). Never revoked here:
+ * the session outlives this command on purpose.
+ */
+const persistedMcpSession = Effect.fn("cli.thread.persistedMcpSession")(function* <E>(
+  authPath: string,
+  issue: Effect.Effect<
+    {
+      readonly sessionId: string;
+      readonly token: string;
+      readonly expiresAt: DateTime.DateTime;
+    },
+    E
+  >,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const unusable = (detail: string) => new ThreadUsageError({ detail });
+  if (yield* fs.exists(authPath).pipe(Effect.orElseSucceed(() => false))) {
+    const text = yield* fs
+      .readFileString(authPath)
+      .pipe(Effect.mapError(() => unusable(`Cannot read the MCP session at ${authPath}.`)));
+    const stored = usablePersistedMcpSession(text, yield* Clock.currentTimeMillis);
+    if (Option.isNone(stored)) {
+      return yield* unusable(
+        "Recovery MCP session expired or invalid; reconcile pending launches before rotating credentials",
+      );
+    }
+    return stored.value;
+  }
+  const issued = yield* issue;
+  const record = {
+    sessionId: issued.sessionId,
+    token: issued.token,
+    expiresAt: DateTime.formatIso(issued.expiresAt),
+  };
+  const staging = `${authPath}.tmp`;
+  yield* encodePersistedMcpSession(record).pipe(
+    Effect.flatMap((text) => fs.writeFileString(staging, text, { flag: "wx", mode: 0o600 })),
+    Effect.andThen(fs.rename(staging, authPath)),
+    Effect.mapError(() => unusable(`Cannot store the MCP session at ${authPath}.`)),
+  );
+  return record;
+});
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -268,18 +342,21 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     }
     const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
+    const issue = (label: string) =>
       environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
+        label,
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
         client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
+      });
+    const authPath = yield* RecoveryAuthPath;
+    const issued = Option.isNone(authPath)
+      ? yield* Effect.acquireRelease(issue(flags.clientLabel ?? "t3 thread cli"), (session) =>
+          environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+        )
+      : yield* persistedMcpSession(authPath.value, issue("t3 recovery daemon"));
     const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
@@ -1177,11 +1254,40 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const decodeLaunchRequest = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+const threadStartJsonCommand = Command.make("start-json", {
+  ...projectLocationFlags,
+  message: messageArgument,
+}).pipe(
+  Command.withDescription(
+    "Launch a top-level thread from a JSON t3_thread_launch request, or - for stdin, and print the result as JSON.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const text = yield* readMessageArgument(flags.message);
+      const request = yield* decodeLaunchRequest(text).pipe(
+        Effect.mapError(
+          () => new ThreadUsageError({ detail: "The launch request is not a JSON object." }),
+        ),
+      );
+      yield* withThreadTools(
+        { ...flags, json: true },
+        Effect.fn("cli.thread.startJson")(function* (tools) {
+          yield* printJson(yield* tools.call("t3_thread_launch", request, ThreadLaunchResult));
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
     threadStartCommand,
+    threadStartJsonCommand,
     threadSendCommand,
     threadShowCommand,
   ]),

@@ -35,6 +35,7 @@ import {
   threadCommand,
   type ThreadTools,
   titleFromMessage,
+  usablePersistedMcpSession,
   waitForRun,
 } from "./thread.ts";
 
@@ -906,3 +907,131 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const startJsonLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const withEnv = (env: Record<string, string>) =>
+  Effect.provide(
+    ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773", ...env } })),
+  );
+
+const runStartJson = Effect.fn(function* (authPath: string | undefined) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-start-json-" });
+  yield* persistServerRuntimeState({
+    path: path.join(baseDir, "userdata", "server-runtime.json"),
+    state: yield* makePersistedServerRuntimeState({
+      config: { host: "127.0.0.1", devUrl: undefined },
+      port: 3_773,
+    }),
+  });
+  const calls: Array<{ tool: string; args: unknown; authorization: string }> = [];
+  using _session = vi.spyOn(McpBridge, "mcpToolSession").mockImplementation((options) =>
+    Effect.succeed({
+      call: (tool, args) => {
+        calls.push({ tool, args, authorization: options.authorization });
+        return tool === "t3_thread_launch"
+          ? Effect.succeed({
+              structuredContent: { threadId: "thread-9", projectId: "project-1", runId: "run-9" },
+            })
+          : Effect.die(`unexpected ${tool} call`);
+      },
+    }),
+  );
+  const request = { projectId: "project-1", title: "Recover", message: "Recover run-1" };
+  const exit = yield* Effect.exit(
+    Command.runWith(threadCommand, { version: "0.0.0" })([
+      "start-json",
+      "--base-dir",
+      baseDir,
+      JSON.stringify(request),
+    ]).pipe(withEnv(authPath === undefined ? {} : { T3_RECOVERY_AUTH_PATH: authPath })),
+  );
+  return { exit, calls, request };
+});
+
+it.effect("start-json passes the JSON request to t3_thread_launch and prints the result", () =>
+  Effect.gen(function* () {
+    const { exit, calls, request } = yield* runStartJson(undefined);
+    assert.strictEqual(exit._tag, "Success");
+    assert.deepStrictEqual(calls, [
+      { tool: "t3_thread_launch", args: request, authorization: "Bearer synthetic-token" },
+    ]);
+    assert.deepStrictEqual(JSON.parse(String((yield* TestConsole.logLines).at(-1))), {
+      threadId: "thread-9",
+      projectId: "project-1",
+      runId: "run-9",
+    });
+  }).pipe(Effect.scoped, Effect.provide(startJsonLayer)),
+);
+
+it.effect("start-json stores a new recovery session with owner-only permissions", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recovery-auth-" });
+    const authPath = `${dir}/t3-recovery-mcp.json`;
+    const { exit } = yield* runStartJson(authPath);
+    assert.strictEqual(exit._tag, "Success");
+    const stored = JSON.parse(yield* fs.readFileString(authPath)) as Record<string, unknown>;
+    assert.strictEqual(stored.token, "synthetic-token");
+    assert.strictEqual(stored.sessionId, "test-session");
+    assert.isString(stored.expiresAt);
+    assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(authPath))).mode & 0o777, 0o600);
+    assert.isFalse(yield* fs.exists(`${authPath}.tmp`));
+  }).pipe(Effect.scoped, Effect.provide(startJsonLayer)),
+);
+
+it.effect("start-json reuses a stored recovery session instead of issuing one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recovery-auth-" });
+    const authPath = `${dir}/t3-recovery-mcp.json`;
+    const stored = JSON.stringify({
+      sessionId: "stored-session",
+      token: "stored-token",
+      // TestClock starts at the epoch.
+      expiresAt: "1970-01-01T01:00:00.000Z",
+    });
+    yield* fs.writeFileString(authPath, stored);
+    const { exit, calls } = yield* runStartJson(authPath);
+    assert.strictEqual(exit._tag, "Success");
+    assert.deepStrictEqual(
+      calls.map((call) => call.authorization),
+      ["Bearer stored-token"],
+    );
+    assert.strictEqual(yield* fs.readFileString(authPath), stored);
+  }).pipe(Effect.scoped, Effect.provide(startJsonLayer)),
+);
+
+it.effect("start-json refuses an expired stored recovery session without launching", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recovery-auth-" });
+    const authPath = `${dir}/t3-recovery-mcp.json`;
+    yield* fs.writeFileString(
+      authPath,
+      JSON.stringify({
+        sessionId: "stored-session",
+        token: "stored-token",
+        expiresAt: "1970-01-01T00:00:30.000Z",
+      }),
+    );
+    const { exit, calls } = yield* runStartJson(authPath);
+    assert.strictEqual(exit._tag, "Failure");
+    assert.deepStrictEqual(calls, []);
+    assert.include(
+      (yield* TestConsole.errorLines).join("\n"),
+      "Recovery MCP session expired or invalid",
+    );
+  }).pipe(Effect.scoped, Effect.provide(startJsonLayer)),
+);
+
+it("a stored recovery session needs valid JSON and more than a minute left", () => {
+  const now = Date.parse("2026-11-29T12:00:00.000Z");
+  const record = (expiresAt: string) => JSON.stringify({ sessionId: "s", token: "t", expiresAt });
+  assert.isTrue(Option.isSome(usablePersistedMcpSession(record("2026-11-29T12:01:01.000Z"), now)));
+  assert.isTrue(Option.isNone(usablePersistedMcpSession(record("2026-11-29T12:01:00.000Z"), now)));
+  assert.isTrue(Option.isNone(usablePersistedMcpSession(record("not a date"), now)));
+  assert.isTrue(Option.isNone(usablePersistedMcpSession("{", now)));
+  assert.isTrue(Option.isNone(usablePersistedMcpSession(JSON.stringify({ token: "t" }), now)));
+});
