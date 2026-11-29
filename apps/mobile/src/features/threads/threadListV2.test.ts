@@ -1523,6 +1523,16 @@ describe("threadListV2ListItemsAreEqual", () => {
     }
   });
 
+  it("notices when the open question count changes on the same thread", () => {
+    const row = build().find((item) => item.type === "v2-thread")!;
+    expect(
+      threadListV2ListItemsAreEqual(row, {
+        ...row,
+        item: { ...row.item, openQuestionCount: 1 },
+      }),
+    ).toBe(false);
+  });
+
   it("notices a changed wake countdown label", () => {
     const snoozedLayout = buildThreadListV2Items({
       threads: [

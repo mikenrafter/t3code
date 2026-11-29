@@ -2,7 +2,10 @@ import {
   AuthOrchestrationOperateScope,
   type OrchestrationV2PendingQuestion,
 } from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -56,7 +59,9 @@ export function AnswerSheet(props: {
 }) {
   const gt = useGT();
   const { question, thread } = props.entry;
-  const [status, setStatus] = useState<"failed" | "already-answered" | null>(null);
+  const [status, setStatus] = useState<"failed" | "dismiss-failed" | "already-answered" | null>(
+    null,
+  );
   const pendingQuestion = {
     requestId: question.requestId,
     createdAt: DateTime.formatIso(question.createdAt),
@@ -83,30 +88,51 @@ export function AnswerSheet(props: {
   const cardProgress = useSharedValue(1);
   const cardCoverage = useSharedValue(0);
   const resolved = status === "already-answered" || !props.isOpenRequest;
+  const responseOutcome = (result: AtomCommandResult<unknown, unknown> | undefined) => {
+    if (result?._tag === "Success") return "answered";
+    if (result?._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      const request = `Runtime request ${question.requestId}`;
+      if (
+        error instanceof Error &&
+        [
+          `${request} was already answered.`,
+          `${request} is resolved.`,
+          `${request} is cancelled.`,
+          "This question has already been answered.",
+        ].some((message) => error.message.endsWith(message))
+      ) {
+        return "already-answered";
+      }
+    }
+    return "failed";
+  };
+  const refreshQuestions = async (environmentId: typeof question.environmentId) => {
+    appAtomRegistry.refresh(environmentShell.stateAtom(environmentId));
+    props.onStale();
+  };
   const submit = async () => {
     const answers = actions.activePendingUserInputAnswers;
     if (answers === null) return;
     const outcome = await answerInboxQuestion(
       question,
       answers,
-      async (target) => {
-        const result = await actions.onSubmitUserInput(target);
-        if (result?._tag === "Success") return "answered";
-        if (result?._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
-          if (error instanceof Error && error.message.endsWith(" was already answered.")) {
-            return "already-answered";
-          }
-        }
-        return "failed";
-      },
-      async (environmentId) => {
-        appAtomRegistry.refresh(environmentShell.stateAtom(environmentId));
-        props.onStale();
-      },
+      async (target) => responseOutcome(await actions.onSubmitUserInput(target)),
+      refreshQuestions,
     );
     if (outcome === "answered") props.onAnswered();
     else setStatus(outcome);
+  };
+  const dismiss = async () => {
+    const outcome = responseOutcome(await actions.onDismissUserInput());
+    if (outcome === "answered") {
+      props.onAnswered();
+    } else if (outcome === "already-answered") {
+      await refreshQuestions(question.environmentId);
+      setStatus(outcome);
+    } else {
+      setStatus("dismiss-failed");
+    }
   };
 
   return (
@@ -164,18 +190,17 @@ export function AnswerSheet(props: {
               onSelectOption={actions.onSelectUserInputOption}
               onChangeCustomAnswer={actions.onChangeUserInputCustomAnswer}
               onSubmit={submit}
-              onDismiss={async () => {
-                const result = await actions.onDismissUserInput();
-                if (result?._tag === "Success") props.onAnswered();
-              }}
+              onDismiss={dismiss}
             />
           )}
-          {!resolved && status === "failed" ? (
+          {!resolved && (status === "failed" || status === "dismiss-failed") ? (
             <Text
               accessibilityLiveRegion="polite"
               className="font-sans text-sm text-danger-foreground"
             >
-              {gt("Could not submit the answer. Try again.")}
+              {status === "failed"
+                ? gt("Could not submit the answer. Try again.")
+                : gt("Try again.")}
             </Text>
           ) : null}
           {resolved ? (

@@ -6296,7 +6296,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? Effect.succeed(false)
             : decodeRuntimeRequestPayload(rows[0].payload_json).pipe(
                 Effect.map(
-                  (request) => request.status === "pending" || request.answers !== undefined,
+                  (request) =>
+                    request.status === "pending" ||
+                    request.answers !== undefined ||
+                    request.decision === "cancel",
                 ),
               ),
         ),

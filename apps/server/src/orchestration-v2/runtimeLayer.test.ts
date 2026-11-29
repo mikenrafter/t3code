@@ -15739,6 +15739,51 @@ it.effect.each(["missing", "unrelated"] as const)(
     ),
 );
 
+it.effect("keeps a dismissed owned question in later work queue updates", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("queue-dismissed-question-owner");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const { requestId } = yield* askPilotQuestion(threadId);
+    const items = [
+      { id: "platform", text: "Confirm platform", status: "waiting_on_owner", requestId },
+    ];
+    const first = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
+      expectedVersion: 0,
+      items,
+    });
+    assert.deepEqual(first.structuredContent, { version: 1, items });
+    yield* orchestrator.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("queue-dismissed-question-dismiss"),
+      threadId,
+      requestId,
+    });
+    const next = [{ id: "checks", text: "Run checks", status: "doing" }, ...items];
+    const updated = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
+      expectedVersion: 1,
+      items: next,
+    });
+    assert.deepEqual(updated.structuredContent, { version: 2, items: next });
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+it.effect("explains why a non-waiting queue item cannot reference a question", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("queue-non-waiting-question-owner");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const { requestId } = yield* askPilotQuestion(threadId);
+    const rejected = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
+      expectedVersion: 0,
+      items: [{ id: "platform", text: "Confirm platform", status: "done", requestId }],
+    });
+    assert.isTrue(rejected.isError);
+    assert.match(JSON.stringify(rejected.content), /requestId.*waiting_on_owner/);
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
 // why: a database failure after request authoring begins must leave no partial inbox entry.
 // catches: committing the request or node separately from its question item.
 it.effect("rolls back ask_async when the question item write fails", () =>

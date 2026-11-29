@@ -16778,13 +16778,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (new Set(command.items.map(({ id }) => id)).size !== command.items.length)
           return yield* reject("Work queue item IDs must be unique.");
         for (const item of command.items) {
-          if (
-            item.requestId !== undefined &&
-            (item.status !== "waiting_on_owner" ||
-              !(yield* projectionStore
-                .hasOwnedQuestion(command.threadId, item.requestId)
-                .pipe(mapDispatchError(command))))
-          ) {
+          if (item.requestId === undefined) continue;
+          if (item.status !== "waiting_on_owner") {
+            return yield* reject("A requestId is allowed only on waiting_on_owner items.");
+          }
+          const ownsQuestion = yield* projectionStore
+            .hasOwnedQuestion(command.threadId, item.requestId)
+            .pipe(mapDispatchError(command));
+          if (!ownsQuestion) {
             return yield* reject(
               "The referenced question was not found or does not belong to this thread or a delegated child.",
             );

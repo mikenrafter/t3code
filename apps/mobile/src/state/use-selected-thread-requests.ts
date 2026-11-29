@@ -217,10 +217,10 @@ export function useThreadRequests(
     label: "thread user input response",
     reportFailure: inboxQuestion === undefined,
   });
-  const dismissUserInput = useAtomCommand(
-    threadEnvironment.dismissUserInput,
-    "thread user input dismissal",
-  );
+  const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
+    label: "thread user input dismissal",
+    reportFailure: inboxQuestion === undefined,
+  });
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
