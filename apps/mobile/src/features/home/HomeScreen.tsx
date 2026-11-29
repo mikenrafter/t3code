@@ -731,6 +731,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ) : null}
       <QuestionInboxShelf
         entries={inboxEntries}
+        projectByKey={projectByKey}
         now={now}
         environmentLabel={(thread) =>
           props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId

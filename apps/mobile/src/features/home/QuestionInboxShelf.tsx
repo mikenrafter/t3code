@@ -3,7 +3,10 @@ import {
   type OrchestrationV2PendingQuestion,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -18,17 +21,20 @@ import {
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
 import { useEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { PendingUserInputCard } from "../threads/PendingUserInputCard";
-import { answerInboxQuestion } from "./questionInbox";
+import { useThreadVisibleTurnItems } from "../../state/use-thread-detail";
+import { answerInboxQuestion, questionContextLine } from "./questionInbox";
 
 interface ShelfEntry {
   readonly thread: EnvironmentThreadShell;
@@ -62,6 +68,11 @@ function AnswerSheet(props: {
     dismissible: false,
   };
   const actions = useThreadRequests(thread, null, pendingQuestion);
+  const visibleTurnItems = useThreadVisibleTurnItems({
+    environmentId: question.environmentId,
+    threadId: question.threadId,
+  });
+  const contextLine = questionContextLine(visibleTurnItems, question.requestId);
   const canOperateThread = useEnvironmentScope(
     question.environmentId,
     AuthOrchestrationOperateScope,
@@ -121,10 +132,15 @@ function AnswerSheet(props: {
             >
               {question.threadTitle}
             </Text>
-            <Text className="font-sans text-xs text-foreground-muted">
+            <Text numberOfLines={1} className="shrink-0 font-sans text-xs text-foreground-muted">
               {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
             </Text>
           </View>
+          {!resolved && contextLine ? (
+            <Text numberOfLines={2} className="font-sans text-xs italic text-foreground-muted">
+              {contextLine}
+            </Text>
+          ) : null}
           {resolved ? (
             <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-foreground">
               {gt("This question has already been answered or closed.")}
@@ -170,6 +186,7 @@ function AnswerSheet(props: {
 
 export function QuestionInboxShelf(props: {
   readonly entries: ReadonlyArray<ShelfEntry>;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
   readonly now: string;
   readonly environmentLabel: (thread: EnvironmentThreadShell) => string;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
@@ -194,6 +211,9 @@ export function QuestionInboxShelf(props: {
           </Text>
           {entries.map((entry) => {
             const { question, thread } = entry;
+            const project = props.projectByKey.get(
+              scopedProjectKey(thread.environmentId, thread.projectId),
+            );
             const blocking = question.kind === "blocking";
             const tone = blocking ? "text-danger-foreground" : "text-warning-foreground";
             const more = question.questions.length - 1;
@@ -205,6 +225,16 @@ export function QuestionInboxShelf(props: {
                 onPress={() => setSelected(entry)}
                 onLongPress={() => props.onOpenThread(thread)}
               >
+                {project ? (
+                  <ProjectFavicon
+                    environmentId={thread.environmentId}
+                    faviconPath={project.faviconPath}
+                    projectIcon={project.projectIcon}
+                    size={20}
+                    projectTitle={project.title}
+                    workspaceRoot={project.workspaceRoot}
+                  />
+                ) : null}
                 <View className="min-w-0 flex-1 gap-1">
                   <Text
                     numberOfLines={2}

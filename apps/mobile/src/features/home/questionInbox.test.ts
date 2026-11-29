@@ -1,8 +1,13 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  RuntimeRequestId,
+  ThreadId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { answerInboxQuestion } from "./questionInbox";
+import { answerInboxQuestion, questionContextLine } from "./questionInbox";
 
 const entry = {
   environmentId: EnvironmentId.make("linked-environment"),
@@ -58,5 +63,28 @@ describe("answerInboxQuestion", () => {
       result: "already-answered",
       refreshed: [[EnvironmentId.make("linked-environment")]],
     });
+  });
+});
+
+describe("questionContextLine", () => {
+  const row = (
+    item:
+      | { type: "assistant_message"; text: string }
+      | { type: "user_input_request"; requestId: RuntimeRequestId },
+    visibility: OrchestrationV2ProjectedTurnItem["visibility"] = "local",
+  ): OrchestrationV2ProjectedTurnItem => ({ item, visibility }) as OrchestrationV2ProjectedTurnItem;
+
+  // why: a later reply or inherited message must not be presented as the asking agent's context.
+  it("uses the last nonempty line from the latest local assistant message before the request", () => {
+    const items = [
+      row({ type: "assistant_message", text: "Older note." }),
+      row({ type: "assistant_message", text: "First line.\nThe survey is back.\n  " }),
+      row({ type: "assistant_message", text: "Inherited context." }, "inherited"),
+      row({ type: "user_input_request", requestId: entry.requestId }),
+      row({ type: "assistant_message", text: "A reply after the question." }),
+    ];
+
+    expect(questionContextLine(items, entry.requestId)).toBe("The survey is back.");
+    expect(questionContextLine(items, RuntimeRequestId.make("unloaded"))).toBeNull();
   });
 });
