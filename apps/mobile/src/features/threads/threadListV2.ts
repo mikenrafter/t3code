@@ -748,6 +748,18 @@ export function buildThreadListV2Items(input: {
   /** Settled threads in scope that are not local (older settled threads not loaded). */
   readonly unloadedSettledCount?: number;
 }): ThreadListV2Layout {
+  const needsYou = input.pendingQuestions;
+  const questionCounts = new Map<string, number>();
+  for (const question of needsYou ?? []) {
+    const key = threadSearchMatchKey(question);
+    questionCounts.set(key, (questionCounts.get(key) ?? 0) + 1);
+  }
+  const withQuestionCount = (item: ThreadListV2Item): ThreadListV2Item => {
+    const count = questionCounts.get(
+      threadSearchMatchKey({ environmentId: item.thread.environmentId, threadId: item.thread.id }),
+    );
+    return count === undefined ? item : { ...item, openQuestionCount: count };
+  };
   const now = input.now;
   const pending =
     input.pendingOrder == null
@@ -850,14 +862,17 @@ export function buildThreadListV2Items(input: {
     });
     const results = [...rankedMatches, ...contentOnly];
     return {
-      items: results.map((thread, index) => ({
-        thread,
-        variant: slim.has(thread) ? "slim" : "card",
-        snoozed: snoozedThreads.has(thread),
-        pinned: pinnedThreads.has(thread),
-        wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
-        isLast: index === results.length - 1,
-      })),
+      ...(needsYou === undefined ? {} : { needsYou }),
+      items: results.map((thread, index) =>
+        withQuestionCount({
+          thread,
+          variant: slim.has(thread) ? "slim" : "card",
+          snoozed: snoozedThreads.has(thread),
+          pinned: pinnedThreads.has(thread),
+          wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
+          isLast: index === results.length - 1,
+        }),
+      ),
       hiddenSettledCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
@@ -980,7 +995,8 @@ export function buildThreadListV2Items(input: {
     items[items.length - 1] = { ...last, isLast: true };
   }
   return {
-    items,
+    ...(needsYou === undefined ? {} : { needsYou }),
+    items: questionCounts.size === 0 ? items : items.map(withQuestionCount),
     hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
     listedSettledThreads: listedSettled,
     workingCount: orderedWorking.length,

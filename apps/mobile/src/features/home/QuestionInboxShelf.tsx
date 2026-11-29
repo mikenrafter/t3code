@@ -1,0 +1,269 @@
+import {
+  AuthOrchestrationOperateScope,
+  type OrchestrationV2PendingQuestion,
+} from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import * as DateTime from "effect/DateTime";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { useDerivedValue, useSharedValue } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { cn } from "../../lib/cn";
+import { relativeTime } from "../../lib/time";
+import { useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentShell } from "../../state/shell";
+import { useThreadRequests } from "../../state/use-selected-thread-requests";
+import { PendingUserInputCard } from "../threads/PendingUserInputCard";
+import { answerInboxQuestion } from "./questionInbox";
+
+interface ShelfEntry {
+  readonly thread: EnvironmentThreadShell;
+  readonly question: OrchestrationV2PendingQuestion;
+}
+
+function questionKey({ question }: ShelfEntry): string {
+  return JSON.stringify([question.environmentId, question.threadId, question.requestId]);
+}
+
+function AnswerSheet(props: {
+  readonly entry: ShelfEntry;
+  readonly now: string;
+  readonly isOpenRequest: boolean;
+  readonly onClose: () => void;
+  readonly onAnswered: () => void;
+  readonly onStale: () => void;
+  readonly onOpenThread: () => void;
+}) {
+  const gt = useGT();
+  const { question, thread } = props.entry;
+  const [status, setStatus] = useState<"failed" | "already-answered" | null>(null);
+  const pendingQuestion = {
+    requestId: question.requestId,
+    createdAt: DateTime.formatIso(question.createdAt),
+    questions: question.questions.map((field) => ({
+      ...field,
+      multiSelect: field.multiSelect ?? false,
+    })),
+    responseCapability: question.kind === "blocking" ? ("live" as const) : ("message" as const),
+    dismissible: false,
+  };
+  const actions = useThreadRequests(thread, null, pendingQuestion);
+  const canOperateThread = useEnvironmentScope(
+    question.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const maxHeight = useDerivedValue(() => height * 0.62);
+  const cardProgress = useSharedValue(1);
+  const cardCoverage = useSharedValue(0);
+  const resolved = status === "already-answered" || !props.isOpenRequest;
+  const submit = async () => {
+    const answers = actions.activePendingUserInputAnswers;
+    if (answers === null) return;
+    const outcome = await answerInboxQuestion(
+      question,
+      answers,
+      async (target) => {
+        const result = await actions.onSubmitUserInput(target);
+        if (result?._tag === "Success") return "answered";
+        if (result?._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
+          if (error instanceof Error && error.message.endsWith(" was already answered.")) {
+            return "already-answered";
+          }
+        }
+        return "failed";
+      },
+      async (environmentId) => {
+        appAtomRegistry.refresh(environmentShell.stateAtom(environmentId));
+        props.onStale();
+      },
+    );
+    if (outcome === "answered") props.onAnswered();
+    else setStatus(outcome);
+  };
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={props.onClose}>
+      <KeyboardAvoidingView
+        className="flex-1 justify-end"
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <Pressable
+          className="absolute inset-0 bg-black/50"
+          accessibilityLabel={gt("Close")}
+          onPress={props.onClose}
+        />
+        <View
+          className="gap-3 rounded-t-3xl bg-card px-4 pt-4"
+          style={{ paddingBottom: insets.bottom + 12 }}
+        >
+          <View className="h-1 w-8 self-center rounded-full bg-border" />
+          <View className="flex-row items-center justify-between gap-2">
+            <Text
+              className="min-w-0 flex-1 font-sans text-base font-bold text-foreground"
+              numberOfLines={1}
+            >
+              {question.threadTitle}
+            </Text>
+            <Text className="font-sans text-xs text-foreground-muted">
+              {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
+            </Text>
+          </View>
+          {resolved ? (
+            <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-foreground">
+              {gt("This question has already been answered or closed.")}
+            </Text>
+          ) : (
+            <PendingUserInputCard
+              environmentId={question.environmentId}
+              threadId={question.threadId}
+              workspaceRoot={thread.worktreePath}
+              canOperateThread={canOperateThread}
+              pendingUserInput={pendingQuestion}
+              maxHeight={maxHeight}
+              collapsed={false}
+              onToggleCollapsed={props.onClose}
+              onOpenThread={props.onOpenThread}
+              cardProgress={cardProgress}
+              cardCoverage={cardCoverage}
+              drafts={actions.activePendingUserInputDrafts}
+              answers={actions.activePendingUserInputAnswers}
+              respondingUserInputId={actions.respondingUserInputId}
+              onSelectOption={actions.onSelectUserInputOption}
+              onChangeCustomAnswer={actions.onChangeUserInputCustomAnswer}
+              onSubmit={submit}
+              onDismiss={actions.onDismissUserInput}
+            />
+          )}
+          {!resolved && status === "failed" ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              className="font-sans text-sm text-danger-foreground"
+            >
+              {gt("Could not submit the answer. Try again.")}
+            </Text>
+          ) : null}
+          {resolved ? (
+            <Button label={gt("Open thread")} tone="secondary" onPress={props.onOpenThread} />
+          ) : null}
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+export function QuestionInboxShelf(props: {
+  readonly entries: ReadonlyArray<ShelfEntry>;
+  readonly now: string;
+  readonly environmentLabel: (thread: EnvironmentThreadShell) => string;
+  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+}) {
+  const gt = useGT();
+  const [selected, setSelected] = useState<ShelfEntry | null>(null);
+  const [answeredKeys, setAnsweredKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const entries = props.entries.filter((entry) => !answeredKeys.has(questionKey(entry)));
+  const currentEntry = selected
+    ? props.entries.find((entry) => questionKey(entry) === questionKey(selected))
+    : undefined;
+  const close = () => setSelected(null);
+  const hide = (entry: ShelfEntry) =>
+    setAnsweredKeys((previous) => new Set([...previous, questionKey(entry)]));
+
+  return (
+    <>
+      {entries.length > 0 ? (
+        <View className="gap-1 px-2 pb-3">
+          <Text className="px-3 pt-1 font-sans text-sm font-bold text-foreground">
+            {gt("Needs you ({count})", { count: String(entries.length) })}
+          </Text>
+          {entries.map((entry) => {
+            const { question, thread } = entry;
+            const blocking = question.kind === "blocking";
+            const tone = blocking ? "text-danger-foreground" : "text-warning-foreground";
+            const more = question.questions.length - 1;
+            return (
+              <Pressable
+                key={questionKey(entry)}
+                accessibilityRole="button"
+                className="flex-row items-start gap-2 rounded-[20px] bg-card px-3 py-2.5"
+                onPress={() => setSelected(entry)}
+                onLongPress={() => props.onOpenThread(thread)}
+              >
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text
+                    numberOfLines={2}
+                    className="font-sans text-base font-medium text-foreground"
+                  >
+                    {question.questions[0]?.question}
+                  </Text>
+                  {more > 0 ? (
+                    <Text className="font-sans text-xs text-foreground-muted">
+                      {gt("+{count} more", { count: String(more) })}
+                    </Text>
+                  ) : null}
+                  <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
+                    {question.threadTitle} · {props.environmentLabel(thread)}
+                  </Text>
+                </View>
+                <View className="items-end gap-1">
+                  <View className="flex-row items-center gap-1">
+                    <SymbolView
+                      name={blocking ? "exclamationmark.circle" : "clock"}
+                      size={13}
+                      tintColorClassName={
+                        blocking ? "accent-danger-foreground" : "accent-warning-foreground"
+                      }
+                      type="monochrome"
+                    />
+                    <Text className={cn("text-xs font-t3-bold", tone)}>
+                      {blocking ? gt("Blocking") : gt("Waiting")}
+                    </Text>
+                  </View>
+                  <Text className="font-sans text-xs text-foreground-muted">
+                    {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+      {selected ? (
+        <AnswerSheet
+          key={questionKey(selected)}
+          entry={currentEntry ?? selected}
+          now={props.now}
+          isOpenRequest={currentEntry !== undefined}
+          onClose={close}
+          onAnswered={() => {
+            hide(selected);
+            setSelected((current) =>
+              current && questionKey(current) === questionKey(selected) ? null : current,
+            );
+          }}
+          onStale={() => hide(selected)}
+          onOpenThread={() => {
+            close();
+            props.onOpenThread(selected.thread);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

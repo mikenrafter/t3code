@@ -1,3 +1,6 @@
+import * as DateTime from "effect/DateTime";
+import { QuestionInboxShelf } from "./QuestionInboxShelf";
+import { questionInboxThreadsAtom } from "../../state/threads";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -412,6 +415,26 @@ export function HomeScreen(props: HomeScreenProps) {
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
+  const questionThreads = useAtomValue(questionInboxThreadsAtom);
+  const inboxEntries = questionThreads
+    .flatMap((thread) =>
+      (thread.source.pendingQuestions ?? []).map((question) => ({
+        thread,
+        question: {
+          ...question,
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          threadTitle: thread.title,
+        },
+      })),
+    )
+    .toSorted(
+      (left, right) =>
+        Number(right.question.kind === "blocking") - Number(left.question.kind === "blocking") ||
+        DateTime.toEpochMillis(left.question.createdAt) -
+          DateTime.toEpochMillis(right.question.createdAt),
+    );
+
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
@@ -420,6 +443,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
   } = useThreadListV2({
     threads: props.threads,
+    pendingQuestions: inboxEntries.map((entry) => entry.question),
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -536,6 +560,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        openQuestionCount={item.item.openQuestionCount ?? 0}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
@@ -704,6 +729,14 @@ export function HomeScreen(props: HomeScreenProps) {
           onProjectChange={props.onProjectChange}
         />
       ) : null}
+      <QuestionInboxShelf
+        entries={inboxEntries}
+        now={now}
+        environmentLabel={(thread) =>
+          props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId
+        }
+        onOpenThread={onSelectThread}
+      />
     </>
   );
 

@@ -1602,14 +1602,18 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
 
-export interface OrchestrationV2PendingQuestion {
+export const OrchestrationV2PendingQuestionCard = Schema.Struct({
+  requestId: RuntimeRequestId,
+  questions: Schema.Array(OrchestrationV2UserInputQuestion),
+  kind: Schema.Literals(["blocking", "async"]),
+  createdAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2PendingQuestionCard = typeof OrchestrationV2PendingQuestionCard.Type;
+
+export interface OrchestrationV2PendingQuestion extends OrchestrationV2PendingQuestionCard {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly threadTitle: string;
-  readonly requestId: RuntimeRequestId;
-  readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
-  readonly kind: "blocking" | "async";
-  readonly createdAt: DateTime.Utc;
 }
 
 const OrchestrationV2PlanArtifactBaseFields = {
@@ -2478,6 +2482,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
+  pendingQuestions: Schema.optional(Schema.Array(OrchestrationV2PendingQuestionCard)),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
@@ -3136,6 +3141,14 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
+  pendingQuestions: Schema.optional(
+    Schema.Array(
+      OrchestrationV2PendingQuestionCard.mapFields((fields) => ({
+        ...fields,
+        createdAt: Schema.DateTimeUtcFromString,
+      })),
+    ),
+  ),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),

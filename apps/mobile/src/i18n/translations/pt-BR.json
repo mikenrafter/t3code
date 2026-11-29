@@ -5773,5 +5773,12 @@
   "8d712e3b01096e79": "Detalhes",
   "2c53eb892bac43e3": "Até resolver",
   "e8ee3c10be8c2336": "1 hora",
-  "cf52a36d7e3addbc": "Dispensar aviso"
+  "cf52a36d7e3addbc": "Dispensar aviso",
+  "b78aed9ec45d5516": "Esta pergunta já foi respondida ou encerrada.",
+  "58c5b30e9b7a600c": "Não foi possível enviar a resposta. Tente novamente.",
+  "338ce4267d4f180c": "Aguardam sua resposta ({count})",
+  "98515f1201b25dcc": "+{count} a mais",
+  "5695bcf364c7f316": "Bloqueia",
+  "a19cd00a1a71c5f2": "Enviar resposta",
+  "89fea52c0b2dcd92": "{count, plural, one {{count} pergunta} other {{count} perguntas}}"
 }

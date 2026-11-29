@@ -771,6 +771,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
+  readonly openQuestionCount?: number;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
@@ -1579,6 +1580,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : (
           <View className="flex-1" />
         )}
+        {props.openQuestionCount ? (
+          <Text className="text-xs text-warning-foreground">
+            {gt("{count, plural, one {{count} question} other {{count} questions}}", {
+              count: props.openQuestionCount,
+            })}
+          </Text>
+        ) : null}
         {pr ? (
           <Pressable
             // Padding cancelled by negative margin grows the touch target into

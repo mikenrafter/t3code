@@ -5781,5 +5781,12 @@
   "8d712e3b01096e79": "Details",
   "2c53eb892bac43e3": "Until it clears",
   "e8ee3c10be8c2336": "1 hour",
-  "cf52a36d7e3addbc": "Dismiss notice"
+  "cf52a36d7e3addbc": "Dismiss notice",
+  "b78aed9ec45d5516": "This question has already been answered or closed.",
+  "58c5b30e9b7a600c": "Could not submit the answer. Try again.",
+  "338ce4267d4f180c": "Needs you ({count})",
+  "98515f1201b25dcc": "+{count} more",
+  "5695bcf364c7f316": "Blocking",
+  "a19cd00a1a71c5f2": "Submit answer",
+  "89fea52c0b2dcd92": "{count, plural, one {{count} question} other {{count} questions}}"
 }

@@ -1,3 +1,5 @@
+import { openQuestionCountAtom } from "../../../state/threads";
+import { useAtomValue } from "@effect/atom-react";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
@@ -40,6 +42,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly rail: boolean;
   readonly floating: boolean;
   readonly tabs: readonly string[];
+  readonly openQuestionCount: number;
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
@@ -88,6 +91,7 @@ export function AndroidWorkspaceNavigation(props: {
 }) {
   const workspace = useWorkspaceTabs()!;
   const gt = useGT();
+  const openQuestionCount = useAtomValue(openQuestionCountAtom);
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
@@ -136,6 +140,7 @@ export function AndroidWorkspaceNavigation(props: {
         rail={rail}
         floating={floating}
         tabs={tabs}
+        openQuestionCount={openQuestionCount}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt("Pull requests") }}
         newThreadTitle={gt("New thread")}

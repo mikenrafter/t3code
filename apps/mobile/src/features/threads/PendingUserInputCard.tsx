@@ -48,6 +48,7 @@ export interface PendingUserInputCardProps {
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onStopThread?: () => void;
+  readonly onOpenThread?: () => void;
   readonly cardProgress: SharedValue<number>;
   readonly cardCoverage: SharedValue<number>;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
@@ -240,32 +241,34 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
       style={cardAnimatedStyle}
     >
-      <View className="flex-row items-start gap-2">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Collapse user input")}
-          onPress={props.onToggleCollapsed}
-          className="flex-1 flex-row items-start gap-2"
-        >
-          <View className="flex-1 gap-2.5">
-            <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-              <T>User input needed</T>
-            </Text>
-            <Text className="font-t3-bold text-lg text-foreground">
-              <T>Fill in the pending answers</T>
-            </Text>
-          </View>
-          <View className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong">
-            <SymbolView
-              name="chevron.down"
-              size={13}
-              tintColorClassName={"accent-icon-subtle"}
-              type="monochrome"
-            />
-          </View>
-        </Pressable>
-        {stopButton}
-      </View>
+      {props.onOpenThread ? null : (
+        <View className="flex-row items-start gap-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Collapse user input")}
+            onPress={props.onToggleCollapsed}
+            className="flex-1 flex-row items-start gap-2"
+          >
+            <View className="flex-1 gap-2.5">
+              <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+                <T>User input needed</T>
+              </Text>
+              <Text className="font-t3-bold text-lg text-foreground">
+                <T>Fill in the pending answers</T>
+              </Text>
+            </View>
+            <View className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong">
+              <SymbolView
+                name="chevron.down"
+                size={13}
+                tintColorClassName={"accent-icon-subtle"}
+                type="monochrome"
+              />
+            </View>
+          </Pressable>
+          {stopButton}
+        </View>
+      )}
       <ScrollView
         bounces={false}
         className="min-h-0"
@@ -364,6 +367,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
                   requestId={props.pendingUserInput.requestId}
                   question={question}
                   questions={props.pendingUserInput.questions}
@@ -379,13 +384,27 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           );
         })}
       </ScrollView>
-      <Button
-        label={gt("Submit answers")}
-        fullWidth
-        tone={props.answers ? "primary" : "secondary"}
-        disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-        onPress={() => void props.onSubmit()}
-      />
+      <View className={props.onOpenThread ? "flex-row gap-2" : undefined}>
+        {props.onOpenThread ? (
+          <View className="flex-1">
+            <Button
+              label={gt("Open thread")}
+              fullWidth
+              tone="secondary"
+              onPress={props.onOpenThread}
+            />
+          </View>
+        ) : null}
+        <View className={props.onOpenThread ? "flex-1" : undefined}>
+          <Button
+            label={props.onOpenThread ? gt("Submit answer") : gt("Submit answers")}
+            fullWidth
+            tone={props.answers ? "primary" : "secondary"}
+            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+            onPress={() => void props.onSubmit()}
+          />
+        </View>
+      </View>
       {props.pendingUserInput.dismissible ? (
         <Button
           label={gt("Dismiss without answering")}
@@ -401,6 +420,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       ) : null}
     </Animated.View>
   );
+  if (props.onOpenThread) return card;
   return (
     <Animated.View
       className="relative"

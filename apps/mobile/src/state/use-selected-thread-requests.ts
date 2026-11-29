@@ -33,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 import {
   type PendingThreadRequests,
+  type ThreadPendingUserInput,
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -198,20 +199,28 @@ function collectAnsweredRequestDrafts(
 }
 
 export function useSelectedThreadRequests() {
+  const { selectedThread } = useThreadSelection();
+  const pendingRequests = useSelectedThreadPendingRequests();
+  return useThreadRequests(selectedThread, pendingRequests);
+}
+
+export function useThreadRequests(
+  selectedThreadShell: { readonly environmentId: EnvironmentId; readonly id: ThreadId } | null,
+  pendingRequests: PendingThreadRequests | null | undefined,
+  inboxQuestion?: ThreadPendingUserInput,
+) {
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
     "thread approval response",
   );
-  const respondToUserInput = useAtomCommand(
-    threadEnvironment.respondToUserInput,
-    "thread user input response",
-  );
+  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
+    label: "thread user input response",
+    reportFailure: inboxQuestion === undefined,
+  });
   const dismissUserInput = useAtomCommand(
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
-  const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
@@ -219,7 +228,9 @@ export function useSelectedThreadRequests() {
 
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
-  const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
+  const activePendingUserInputs = inboxQuestion
+    ? [inboxQuestion]
+    : (pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs);
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
   const questionServerConfigs = useServerConfigs();
   const attachmentDrafts = useAtomValue(
@@ -354,7 +365,7 @@ export function useSelectedThreadRequests() {
     return result;
   };
 
-  const onSubmitUserInput = async () => {
+  const onSubmitUserInput = async (target?: Parameters<typeof respondToUserInput>[0]) => {
     if (
       !selectedThreadShell ||
       !activePendingUserInput ||
@@ -412,12 +423,18 @@ export function useSelectedThreadRequests() {
     }
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
-    const result = await respondToUserInput({
+    const responseTarget = target ?? {
       environmentId: selectedThreadShell.environmentId,
       input: {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
         answers: activePendingUserInputAnswers,
+      },
+    };
+    const result = await respondToUserInput({
+      environmentId: responseTarget.environmentId,
+      input: {
+        ...responseTarget.input,
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
           : {}),

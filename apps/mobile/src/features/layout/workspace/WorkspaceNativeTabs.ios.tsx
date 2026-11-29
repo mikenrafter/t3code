@@ -1,3 +1,5 @@
+import { openQuestionCountAtom } from "../../../state/threads";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
@@ -151,6 +153,7 @@ export function WorkspaceNativeTabs(props: {
   const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
+  const openQuestionCount = useAtomValue(openQuestionCountAtom);
   const systemTabBar = useSystemWorkspaceTabBar();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
@@ -229,6 +232,11 @@ export function WorkspaceNativeTabs(props: {
                 key={slot}
                 screenKey={slot}
                 title=""
+                badgeValue={
+                  !settings && tab === "threads" && openQuestionCount > 0
+                    ? String(openQuestionCount)
+                    : undefined
+                }
                 tabBarItemAccessibilityLabel={
                   settings ? gt("Settings") : m(WORKSPACE_TAB_LABELS[tab])
                 }

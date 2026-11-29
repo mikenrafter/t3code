@@ -10,7 +10,7 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
+import { createSteadyShellAtoms, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -68,6 +68,26 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   snapshotAtom: steadyShells.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 }).navigationThreadShellsAtom;
+let previousQuestionThreads: ReadonlyArray<EnvironmentThreadShell> = [];
+export const questionInboxThreadsAtom = Atom.make((get) => {
+  const threads = get(environmentThreadShells.visibleThreadShellsAtom).filter(
+    (thread) => (thread.source.pendingQuestions?.length ?? 0) > 0,
+  );
+  if (
+    threads.length === previousQuestionThreads.length &&
+    threads.every((thread, index) => thread === previousQuestionThreads[index])
+  ) {
+    return previousQuestionThreads;
+  }
+  previousQuestionThreads = threads;
+  return threads;
+}).pipe(Atom.withLabel("mobile:question-inbox-threads"));
+export const openQuestionCountAtom = Atom.make((get) =>
+  get(questionInboxThreadsAtom).reduce(
+    (total, thread) => total + (thread.source.pendingQuestions?.length ?? 0),
+    0,
+  ),
+);
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

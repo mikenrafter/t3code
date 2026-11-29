@@ -1,3 +1,4 @@
+import type { OrchestrationV2PendingQuestion } from "@t3tools/contracts";
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
@@ -45,6 +46,7 @@ function observeInbox(
  * its own memo boundary to preserve the list's identity during unrelated navigation renders.
  */
 export function useThreadListV2(input: {
+  readonly pendingQuestions?: ReadonlyArray<OrchestrationV2PendingQuestion>;
   readonly threads: LayoutInput["threads"];
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
@@ -136,6 +138,9 @@ export function useThreadListV2(input: {
     () =>
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
+        ...(input.pendingQuestions === undefined
+          ? {}
+          : { pendingQuestions: input.pendingQuestions }),
         threads: threads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
@@ -168,6 +173,7 @@ export function useThreadListV2(input: {
       }),
     [
       input.pendingOrder,
+      input.pendingQuestions,
       threads,
       input.environmentId,
       input.projectRefs,

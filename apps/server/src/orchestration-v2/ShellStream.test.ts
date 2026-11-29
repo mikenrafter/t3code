@@ -5,7 +5,7 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -698,6 +698,26 @@ describe("skipUnchangedThreadShells", () => {
       Stream.runCollect,
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
+
+  // why: an approval can keep the same winning summary when a separate question opens or closes.
+  it.effect("publishes question changes even when every other shell field stays the same", () =>
+    Effect.gen(function* () {
+      const clear = shell("a", { pendingQuestions: [] });
+      const open = {
+        ...clear,
+        pendingQuestions: [
+          {
+            requestId: RuntimeRequestId.make("scope"),
+            kind: "async" as const,
+            createdAt: at(0),
+            questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
+          },
+        ],
+      };
+      const sent = yield* run([updated(1, clear), updated(2, open), updated(3, clear)]);
+      expect(sent).toEqual([1, 2, 3]);
+    }),
+  );
 
   it.effect("sends the next update after a removal", () =>
     Effect.gen(function* () {

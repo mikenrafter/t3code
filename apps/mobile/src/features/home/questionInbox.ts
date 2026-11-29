@@ -18,10 +18,15 @@ interface QuestionResponseTarget {
 type QuestionResponse = "answered" | "already-answered" | "failed";
 
 export async function answerInboxQuestion(
-  _entry: OrchestrationV2PendingQuestion,
-  _answers: ProviderUserInputAnswers,
-  _respondToUserInput: (target: QuestionResponseTarget) => Promise<QuestionResponse>,
-  _refreshQuestions: (environmentId: EnvironmentId) => Promise<void>,
+  entry: OrchestrationV2PendingQuestion,
+  answers: ProviderUserInputAnswers,
+  respondToUserInput: (target: QuestionResponseTarget) => Promise<QuestionResponse>,
+  refreshQuestions: (environmentId: EnvironmentId) => Promise<void>,
 ): Promise<QuestionResponse> {
-  return "failed";
+  const result = await respondToUserInput({
+    environmentId: entry.environmentId,
+    input: { threadId: entry.threadId, requestId: entry.requestId, answers },
+  });
+  if (result === "already-answered") await refreshQuestions(entry.environmentId);
+  return result;
 }

@@ -5779,5 +5779,12 @@
   "8d712e3b01096e79": "Details",
   "2c53eb892bac43e3": "Bis es behoben ist",
   "e8ee3c10be8c2336": "1 Stunde",
-  "cf52a36d7e3addbc": "Hinweis ausblenden"
+  "cf52a36d7e3addbc": "Hinweis ausblenden",
+  "b78aed9ec45d5516": "Diese Frage wurde bereits beantwortet oder geschlossen.",
+  "58c5b30e9b7a600c": "Die Antwort konnte nicht gesendet werden. Versuche es erneut.",
+  "338ce4267d4f180c": "Deine Antwort ist gefragt ({count})",
+  "98515f1201b25dcc": "+{count} weitere",
+  "5695bcf364c7f316": "Blockiert",
+  "a19cd00a1a71c5f2": "Antwort senden",
+  "89fea52c0b2dcd92": "{count, plural, one {{count} Frage} other {{count} Fragen}}"
 }
