@@ -182,6 +182,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 }
 
 export interface EnvironmentThreadShell {
+  readonly workQueue?: OrchestrationV2ThreadShell["workQueue"];
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   readonly id: ThreadId;

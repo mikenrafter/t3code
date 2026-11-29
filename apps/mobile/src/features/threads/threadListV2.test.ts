@@ -2037,3 +2037,37 @@ it("models Needs you and question counts independently of each thread's approval
     linkedQuestions: 1,
   });
 });
+
+// why: changing task order or provider must preserve the list and count only done work.
+// catches: counting waiting items as done or dropping data at the wire-to-row boundary.
+it("keeps work queue order and completed progress on the mobile thread row", () => {
+  const queue = {
+    version: 3,
+    items: [
+      { id: "verify", text: "Verify the fix", status: "doing" },
+      {
+        id: "confirm",
+        text: "Confirm scope",
+        status: "waiting_on_owner",
+        requestId: RuntimeRequestId.make("scope"),
+      },
+      { id: "build", text: "Build the app", status: "done" },
+      { id: "publish", text: "Publish the app", status: "todo" },
+    ],
+  } as const;
+  const shell = decodeThreadShell({
+    ...makeRawThreadShell({ id: ThreadId.make("mobile-work-queue"), title: "Work queue" }),
+    workQueue: queue,
+  });
+  const thread = presentThreadShell(environmentId, shell);
+  const row = buildThreadListV2Items({
+    threads: [thread],
+    environmentId,
+    searchQuery: "",
+    now: NOW,
+  }).items[0];
+  expect({ progress: row?.workQueueProgress, queue: row?.thread.workQueue }).toEqual({
+    progress: { done: 1, total: 4 },
+    queue,
+  });
+});

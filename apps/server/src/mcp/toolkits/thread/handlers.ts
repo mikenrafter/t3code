@@ -111,7 +111,13 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
+const inboxPilotStub = () =>
+  Effect.fail(new OrchestratorMcpFailure({ code: "orchestration_error", message: "Unavailable." }));
+
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  ask_async: McpToolAccess.reads(inboxPilotStub),
+  ask_status: McpToolAccess.reads(inboxPilotStub),
+  t3_work_queue_set: McpToolAccess.reads(inboxPilotStub),
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;

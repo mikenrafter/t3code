@@ -499,7 +499,21 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+export const OrchestrationV2WorkQueue = Schema.Struct({
+  version: NonNegativeInt,
+  items: Schema.Array(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      text: TrimmedNonEmptyString,
+      status: Schema.Literals(["todo", "doing", "done", "waiting_on_owner"]),
+      requestId: Schema.optional(RuntimeRequestId),
+    }),
+  ),
+});
+export type OrchestrationV2WorkQueue = typeof OrchestrationV2WorkQueue.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
+  workQueue: Schema.optional(OrchestrationV2WorkQueue),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -1584,6 +1598,7 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
+  default: Schema.optional(Schema.String),
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
   question: TrimmedNonEmptyString,
@@ -2441,6 +2456,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  workQueue: Schema.optional(OrchestrationV2WorkQueue),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,

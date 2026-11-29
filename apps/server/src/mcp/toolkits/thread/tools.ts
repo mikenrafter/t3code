@@ -1,5 +1,7 @@
 import {
   OrchestratorMcpEnvironmentTarget,
+  OrchestrationV2WorkQueue,
+  OrchestrationV2UserInputQuestion,
   ScheduledTaskId,
   ScheduledTask,
   OrchestrationSearchThreadsInput,
@@ -256,7 +258,41 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const AskAsyncTool = Tool.make("ask_async", {
+  ...commandTool,
+  description: "Open an asynchronous question in the calling thread.",
+  parameters: Schema.Struct({
+    ...OrchestrationV2UserInputQuestion.fields,
+    blocking: Schema.optional(Schema.Literal(false)),
+  }),
+  success: Schema.Struct({ requestId: RuntimeRequestId }),
+});
+
+const AskStatusTool = Tool.make("ask_status", {
+  ...commandTool,
+  description: "Read the status of an asynchronous question from the calling thread.",
+  parameters: Schema.Struct({ requestId: RuntimeRequestId }),
+  success: Schema.Union([
+    Schema.Struct({ status: Schema.Literal("open") }),
+    Schema.Struct({ status: Schema.Literal("answered"), answers: ProviderUserInputAnswers }),
+  ]),
+}).annotate(Tool.Readonly, true);
+
+const WorkQueueSetTool = Tool.make("t3_work_queue_set", {
+  ...commandTool,
+  description: "Replace the calling thread's work queue at the expected version.",
+  parameters: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+    expectedVersion: NonNegativeInt,
+    items: OrchestrationV2WorkQueue.fields.items,
+  }),
+  success: OrchestrationV2WorkQueue,
+});
+
 export const ThreadToolkit = Toolkit.make(
+  AskAsyncTool,
+  AskStatusTool,
+  WorkQueueSetTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,

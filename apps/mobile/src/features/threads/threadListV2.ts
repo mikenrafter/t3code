@@ -416,6 +416,7 @@ export function getThreadListV2OrderedSection(input: {
 }
 
 export interface ThreadListV2Item {
+  readonly workQueueProgress?: { readonly done: number; readonly total: number };
   readonly openQuestionCount?: number;
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";

@@ -8,6 +8,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { McpSchema, McpServer } from "effect/ai";
+import * as Schema from "effect/Schema";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as ThreadSearch from "./ThreadSearch.ts";
 import {
   type ApplicationStoredEvent,
   CheckpointId,
@@ -355,26 +365,31 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
-  layerProjectionReplayTest,
-  RuntimeLayer.layerEventSink,
-  ProjectStore.layer,
-  ProjectionStore.layer,
-  EffectOutbox.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provide(layerPlatformTest),
-);
+const makeLayerTest = (
+  sqlite: typeof SqlitePersistence.layerMemory | ReturnType<typeof SqlitePersistence.layerFromPath>,
+) =>
+  Layer.mergeAll(
+    RuntimeLayer.layer,
+    layerProjectionReplayTest,
+    RuntimeLayer.layerEventSink,
+    ProjectStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provide(sqlite),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(layerServerConfig),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
+    Layer.provide(layerPlatformTest),
+  );
+
+const layerTest = makeLayerTest(SqlitePersistence.layerMemory);
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -15101,4 +15116,468 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         }),
     );
   },
+);
+
+const layerInboxPilotMcp = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+  Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+  Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+  Layer.provide(
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+  ),
+  Layer.provide(NodeCrypto.layer),
+);
+
+const inboxPilotEnvironment = EnvironmentId.make("inbox-pilot-environment");
+const inboxPilotClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "inbox-pilot", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "inbox-pilot", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const callInboxPilotTool = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  name: string,
+  args: Record<string, unknown>,
+  instanceId = claudeInstanceId,
+) {
+  const server = yield* McpServer.McpServer;
+  return yield* server.callTool({ name, arguments: args }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, {
+      environmentId: inboxPilotEnvironment,
+      requestNamespace: threadId,
+      thread: { threadId, providerSessionId: threadId, providerInstanceId: instanceId },
+      client: undefined,
+      issuedAt: 0,
+      capabilities: new Set(["orchestration"] as const),
+    }),
+    Effect.provideService(McpSchema.McpServerClient, inboxPilotClient),
+  );
+});
+
+const createInboxPilotThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`${threadId}:create`),
+    createdBy: "user",
+    creationSource: "web",
+    threadId,
+    projectId: ProjectId.make("inbox-pilot-project"),
+    title: "Inbox pilot",
+    modelSelection: { instanceId: claudeInstanceId, model: "claude-sonnet-4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: process.cwd(),
+  });
+});
+
+const askPilotQuestion = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const result = yield* callInboxPilotTool(threadId, "ask_async", {
+    id: "platform",
+    header: "Platform",
+    question: "Which platform?",
+    options: [{ label: "Android", description: "Run Android checks" }],
+    default: "Android",
+    blocking: false,
+  });
+  assert.strictEqual(result.isError === true, false, JSON.stringify(result.content));
+  return yield* Schema.decodeUnknownEffect(ThreadToolkit.tools.ask_async.successSchema)(
+    result.structuredContent,
+  );
+});
+
+// why: an async question must remain answerable when the asking run has finished and the server has restarted.
+// catches: process-local request state, incomplete request writes, or status scoped by ID alone.
+it.effect(
+  "opens an async question, finishes the turn, and answers once after a server restart",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-inbox-async-restart-" });
+      const database = path.join(directory, "server.sqlite");
+      const runtime = () =>
+        layerInboxPilotMcp.pipe(
+          Layer.provideMerge(makeLayerTest(SqlitePersistence.layerFromPath(database))),
+        );
+      const asking = ThreadId.make("ask-restart-caller");
+      const other = ThreadId.make("ask-restart-other");
+      const { requestId } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* createInboxPilotThread(asking);
+          yield* createInboxPilotThread(other);
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const sink = yield* EventSink.EventSinkV2;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("ask-restart-start"),
+            threadId: asking,
+            messageId: MessageId.make("ask-restart-initial-message"),
+            text: "Continue working after asking.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          const [run] = (yield* orchestrator.getThreadProjection(asking)).runs;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("ask-restart-run-started"),
+                type: "run.updated",
+                threadId: asking,
+                runId: run!.id,
+                occurredAt: now,
+                payload: { ...run!, status: "running", startedAt: now },
+              },
+            ],
+          });
+
+          const beforeAsk = yield* orchestrator.getThreadEventSequence(asking);
+          const opened = yield* askPilotQuestion(asking);
+          const status = yield* callInboxPilotTool(asking, "ask_status", opened);
+          assert.deepEqual(status.structuredContent, { status: "open" });
+          assert.isTrue((yield* callInboxPilotTool(other, "ask_status", opened)).isError);
+          const projection = yield* orchestrator.getThreadProjection(asking);
+          const request = projection.runtimeRequests.find(({ id }) => id === opened.requestId);
+          const item = projection.turnItems.find(
+            (item) => item.type === "user_input_request" && item.requestId === opened.requestId,
+          );
+          const node = projection.nodes.find(({ id }) => id === request?.nodeId);
+          assert.deepInclude(request, {
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+          });
+          assert.deepInclude(node, { runtimeRequestId: opened.requestId, countsForRun: false });
+          assert.deepInclude(item, { runId: run!.id, nodeId: request?.nodeId ?? null });
+          assert.equal(projection.runs.find(({ id }) => id === run!.id)?.status, "running");
+          const openedEvents = yield* orchestrator
+            .streamStoredEventsFrom({ threadId: asking, afterSequence: beforeAsk })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "runtime-request.updated" ||
+                  event.type === "node.updated" ||
+                  event.type === "turn-item.updated",
+              ),
+              Stream.take(3),
+              Stream.runCollect,
+            );
+          const writes = Array.from(openedEvents);
+          assert.sameMembers(
+            writes.map(({ event }) => event.type),
+            ["runtime-request.updated", "node.updated", "turn-item.updated"],
+          );
+          assert.equal(new Set(writes.map(({ commandId }) => commandId)).size, 1);
+          assert.isNotNull(writes[0]?.commandId);
+          const [entry] = yield* store.listPendingQuestions({
+            environmentId: inboxPilotEnvironment,
+            visibleThreadIds: new Set([asking, other]),
+          });
+          assert.deepInclude(entry, {
+            threadId: asking,
+            requestId: opened.requestId,
+            kind: "async",
+          });
+          assert.equal(entry?.questions[0]?.default, "Android");
+
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("ask-restart-run-ended"),
+                type: "run.updated",
+                threadId: asking,
+                runId: run!.id,
+                occurredAt: now,
+                payload: { ...run!, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          return opened;
+        }).pipe(Effect.provide(runtime())),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          yield* recovery.reconcile("startup");
+          assert.deepEqual(
+            (yield* callInboxPilotTool(asking, "ask_status", { requestId })).structuredContent,
+            { status: "open" },
+          );
+          const command = {
+            type: "runtime-request.respond" as const,
+            commandId: CommandId.make("ask-restart-answer"),
+            threadId: asking,
+            requestId,
+            answers: { platform: "Android" },
+          };
+          yield* orchestrator.dispatch(command);
+          yield* orchestrator.dispatch(command);
+          const answering = yield* orchestrator.getThreadProjection(asking);
+          assert.deepEqual(
+            answering.messages.map(({ text }) => text),
+            ["Continue working after asking.", "Which platform?\nAndroid"],
+          );
+          assert.deepEqual((yield* orchestrator.getThreadProjection(other)).messages, []);
+          assert.deepEqual(
+            (yield* callInboxPilotTool(asking, "ask_status", { requestId })).structuredContent,
+            { status: "answered", answers: { platform: "Android" } },
+          );
+          assert.isTrue((yield* callInboxPilotTool(other, "ask_status", { requestId })).isError);
+        }).pipe(Effect.provide(runtime())),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+// why: an old or foreign writer must not overwrite ordered work owned by the current thread.
+// catches: last-write-wins, arbitrary thread targeting, or provider-session-local persistence.
+it.effect("versions and reorders the caller's work queue across a provider change", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("inbox-work-queue-owner");
+    const other = ThreadId.make("inbox-work-queue-other");
+    yield* createInboxPilotThread(threadId);
+    yield* createInboxPilotThread(other);
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    for (const caller of [threadId, other]) {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${caller}:work`),
+        threadId: caller,
+        messageId: MessageId.make(`${caller}:message`),
+        text: "Manage the work queue.",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(caller)).runs[0]!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${caller}:started`),
+            type: "run.updated",
+            threadId: caller,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running", startedAt: now },
+          },
+        ],
+      });
+    }
+    const opened = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
+      expectedVersion: 0,
+      items: [
+        { id: "review", text: "Review the diff", status: "doing" },
+        { id: "checks", text: "Run checks", status: "todo" },
+        {
+          id: "scope",
+          text: "Confirm scope",
+          status: "waiting_on_owner",
+          requestId: RuntimeRequestId.make("scope-question"),
+        },
+      ],
+    });
+    assert.strictEqual(opened.isError === true, false, JSON.stringify(opened.content));
+    assert.deepInclude(opened.structuredContent, { version: 1 });
+    const ordered = [
+      { id: "checks", text: "Run checks", status: "doing" },
+      {
+        id: "scope",
+        text: "Confirm scope",
+        status: "waiting_on_owner",
+        requestId: RuntimeRequestId.make("scope-question"),
+      },
+      { id: "review", text: "Review the diff", status: "done" },
+    ] as const;
+    const updated = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
+      expectedVersion: 1,
+      items: ordered,
+    });
+    assert.deepEqual(updated.structuredContent, { version: 2, items: ordered });
+
+    const stale = yield* callInboxPilotTool(threadId, "t3_work_queue_set", {
+      expectedVersion: 1,
+      items: [],
+    });
+    assert.isTrue(stale.isError);
+    assert.match(JSON.stringify(stale.content), /version|stale/i);
+    const foreign = yield* callInboxPilotTool(other, "t3_work_queue_set", {
+      threadId,
+      expectedVersion: 2,
+      items: [],
+    });
+    assert.isTrue(foreign.isError);
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:completed`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("inbox-work-queue-switch-provider"),
+      threadId,
+      modelSelection,
+    });
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(projection.thread.providerInstanceId, modelSelection.instanceId);
+    assert.deepEqual(
+      projection.runs.map(({ status }) => status),
+      ["completed"],
+    );
+    assert.deepEqual(projection.thread.workQueue, { version: 2, items: ordered });
+    assert.deepEqual((yield* store.getThreadShell(threadId))?.workQueue, {
+      version: 2,
+      items: ordered,
+    });
+    assert.isUndefined((yield* orchestrator.getThreadProjection(other)).thread.workQueue);
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerTest)))),
+);
+
+// why: an answer during active work must use the current provider's steering capability.
+// catches: steering unsupported providers or starting a competing turn before active work finishes.
+it.effect.each([true, false])(
+  "delivers an ask_async answer during a turn (steering supported: %s)",
+  (supportsActiveSteering) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make(`inbox-active-answer:${supportsActiveSteering}`);
+      yield* createInboxPilotThread(threadId);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:start`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:initial`),
+        text: "Start the checks.",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const run = initial.runs[0]!;
+      const providerThread = initial.providerThreads[0]!;
+      const now = yield* DateTime.now;
+      const providerSession = {
+        id: providerThread.providerSessionId!,
+        driver: claudeDriver,
+        providerInstanceId: claudeInstanceId,
+        status: "running" as const,
+        cwd: process.cwd(),
+        model: run.modelSelection.model,
+        capabilities: {
+          ...CodexProviderCapabilitiesV2,
+          turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
+      const providerTurn = {
+        id: ProviderTurnId.make(`${threadId}:turn`),
+        providerThreadId: providerThread.id,
+        nodeId: run.rootNodeId!,
+        runAttemptId: run.activeAttemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running" as const,
+        startedAt: now,
+        completedAt: null,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:run-event`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:session-event`),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: now,
+            payload: providerSession,
+          },
+          {
+            id: EventId.make(`${threadId}:turn-event`),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: providerTurn,
+          },
+        ],
+      });
+      const sessionSpy = vi
+        .spyOn(sessions, "get")
+        .mockReturnValue(
+          Effect.succeedSome({
+            providerSession,
+          } as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+      const { requestId } = yield* askPilotQuestion(threadId);
+      const commandId = CommandId.make(`${threadId}:answer`);
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId,
+        threadId,
+        requestId,
+        answers: { platform: "Android" },
+      });
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const replies = after.messages.filter(({ text }) => text === "Which platform?\nAndroid");
+      assert.lengthOf(replies, 1);
+      assert.deepEqual(
+        after.runs.map(({ status }) => status),
+        supportsActiveSteering ? ["running"] : ["running", "queued"],
+      );
+      const delivery = (yield* outbox.listByCommandId(commandId)).map(({ request }) => request);
+      if (supportsActiveSteering) {
+        assert.equal(replies[0]?.runId, run.id);
+        assert.lengthOf(delivery, 1);
+        assert.deepInclude(delivery[0], {
+          type: "provider-turn.steer",
+          providerTurnId: providerTurn.id,
+          messageId: replies[0]!.id,
+        });
+      } else {
+        assert.equal(replies[0]?.runId, after.runs[1]?.id);
+        assert.deepEqual(delivery, []);
+      }
+    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerTest))))),
 );
