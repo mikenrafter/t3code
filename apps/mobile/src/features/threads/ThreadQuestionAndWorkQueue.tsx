@@ -20,9 +20,21 @@ export function AsyncQuestionCard(props: {
   const waiting = item.status === "waiting" || item.status === "pending";
   const answer = item.questionAnswer ? getQuestionAnswerPreview(item.questionAnswer) : null;
   return (
-    <View className="gap-2 rounded-2xl border border-border bg-card p-3">
+    <View
+      className={
+        waiting
+          ? "gap-2 rounded-2xl border border-warning-border border-l-4 border-l-warning-foreground bg-warning p-3"
+          : "gap-2 rounded-2xl border border-border bg-card p-3"
+      }
+    >
       <View className="flex-row flex-wrap items-center justify-between gap-1">
-        <Text className="text-sm font-t3-bold text-foreground">
+        <Text
+          className={
+            waiting
+              ? "text-sm font-t3-bold text-warning-foreground"
+              : "text-sm font-t3-bold text-foreground"
+          }
+        >
           {waiting ? gt("Waiting on you") : item.questionAnswer ? gt("Answered") : gt("Closed")}
         </Text>
         {waiting ? (
