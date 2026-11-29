@@ -111,7 +111,7 @@ stdenv.mkDerivation {
       pnpmWorkspaces
       ;
     fetcherVersion = 4;
-    hash = lib.fakeHash;
+    hash = "sha256-mtciYCaN3/pBRUFTUogvgbOqs32yxSote2WEUn0ZyO8=";
   }).overrideAttrs (_: { preferLocalBuild = true; });
 
   nativeBuildInputs = [
