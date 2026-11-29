@@ -6275,7 +6275,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_runtime_requests request
         JOIN orchestration_v2_projection_threads thread ON thread.thread_id = request.thread_id
         WHERE request.runtime_request_id = ${requestId}
-          AND request.kind = 'user_input' AND request.status IN ('pending', 'resolved')
+          AND request.kind = 'user_input' AND request.status IN ('pending', 'resolved', 'expired', 'cancelled')
           AND thread.deleted_at IS NULL
           AND (
             request.thread_id = ${threadId}
@@ -6298,6 +6298,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 Effect.map(
                   (request) =>
                     request.status === "pending" ||
+                    request.status === "expired" ||
+                    request.status === "cancelled" ||
                     request.answers !== undefined ||
                     request.decision === "cancel",
                 ),

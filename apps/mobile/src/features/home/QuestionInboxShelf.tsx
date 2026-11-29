@@ -99,6 +99,8 @@ export function AnswerSheet(props: {
           `${request} was already answered.`,
           `${request} is resolved.`,
           `${request} is cancelled.`,
+          `${request} is expired.`,
+          `${request} was not found.`,
           "This question has already been answered.",
         ].some((message) => error.message.endsWith(message))
       ) {

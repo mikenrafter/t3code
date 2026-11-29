@@ -81,6 +81,9 @@ const entry: ComponentProps<typeof AnswerSheet>["entry"] = {
 it.each([
   ["submit", `Runtime request ${requestId} is resolved.`],
   ["submit", `Runtime request ${requestId} is cancelled.`],
+  ["submit", `Runtime request ${requestId} is expired.`],
+  ["submit", `Runtime request ${requestId} was not found.`],
+  ["submit", `Runtime request ${requestId} was already answered.`],
   ["dismiss", "This question has already been answered."],
 ] as const)("refreshes the stale sheet after %s fails with %s", async (action, failure) => {
   refresh.mockClear();

@@ -15830,3 +15830,81 @@ it.effect("rolls back ask_async when the question item write fails", () =>
     ),
   ),
 );
+
+// why: recovery closes a delegated child's blocking question without invalidating the parent's queue.
+// catches: rejecting the entire queue update because a previously valid request expired or was cancelled.
+it.effect.each([
+  { trigger: "startup", status: "expired" },
+  { trigger: "shutdown", status: "cancelled" },
+] as const)(
+  "keeps a delegated child's blocking question after $trigger recovery",
+  ({ trigger, status }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const parentId = ThreadId.make(`queue-recovery-parent:${trigger}`);
+      const childId = ThreadId.make(`queue-recovery-child:${trigger}`);
+      yield* createInboxPilotThread(parentId);
+      yield* startInboxPilotRun(parentId);
+      const { thread } = yield* orchestrator.getThreadProjection(parentId);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${childId}:created`),
+            type: "thread.created",
+            threadId: childId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              id: childId,
+              title: "Delegated child",
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parentId,
+                rootThreadId: parentId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      const { requestId } = yield* seedPendingQuestion(childId, null, {
+        type: "live",
+        providerSessionId: ProviderSessionId.make(`${childId}:lost-session`),
+      });
+      const items = [
+        {
+          id: "confirm",
+          text: "Confirm the child's scope",
+          status: "waiting_on_owner",
+          requestId,
+        },
+      ];
+      const first = yield* callInboxPilotTool(parentId, "t3_work_queue_set", {
+        expectedVersion: 0,
+        items,
+      });
+      assert.deepEqual(first.structuredContent, { version: 1, items });
+
+      yield* recovery.reconcile(trigger);
+      const child = yield* orchestrator.getThreadProjection(childId);
+      assert.equal(child.runtimeRequests.find(({ id }) => id === requestId)?.status, status);
+      yield* startInboxPilotRun(parentId, `${parentId}:after-recovery`);
+      const next = [{ id: "checks", text: "Run checks", status: "doing" }, ...items];
+      const updated = yield* callInboxPilotTool(parentId, "t3_work_queue_set", {
+        expectedVersion: 1,
+        items: next,
+      });
+      assert.deepEqual(
+        updated.structuredContent,
+        { version: 2, items: next },
+        JSON.stringify(updated.content),
+      );
+    }).pipe(
+      Effect.provide(
+        layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerInboxPilotRuntime))),
+      ),
+    ),
+);
