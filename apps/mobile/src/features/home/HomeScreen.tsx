@@ -1,5 +1,5 @@
-import * as DateTime from "effect/DateTime";
 import { QuestionInboxShelf } from "./QuestionInboxShelf";
+import { sortInboxEntries } from "./questionInbox";
 import { questionInboxThreadsAtom } from "../../state/threads";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -416,8 +416,8 @@ export function HomeScreen(props: HomeScreenProps) {
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const questionThreads = useAtomValue(questionInboxThreadsAtom);
-  const inboxEntries = questionThreads
-    .flatMap((thread) =>
+  const inboxEntries = sortInboxEntries(
+    questionThreads.flatMap((thread) =>
       (thread.source.pendingQuestions ?? []).map((question) => ({
         thread,
         question: {
@@ -427,13 +427,8 @@ export function HomeScreen(props: HomeScreenProps) {
           threadTitle: thread.title,
         },
       })),
-    )
-    .toSorted(
-      (left, right) =>
-        Number(right.question.kind === "blocking") - Number(left.question.kind === "blocking") ||
-        DateTime.toEpochMillis(left.question.createdAt) -
-          DateTime.toEpochMillis(right.question.createdAt),
-    );
+    ),
+  );
 
   const pendingOrder = usePendingThreadOrder();
   const {

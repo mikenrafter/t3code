@@ -7,7 +7,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { answerInboxQuestion, questionContextLine } from "./questionInbox";
+import { answerInboxQuestion, questionContextLine, sortInboxEntries } from "./questionInbox";
 
 const entry = {
   environmentId: EnvironmentId.make("linked-environment"),
@@ -18,6 +18,27 @@ const entry = {
   kind: "async",
   createdAt: DateTime.makeUnsafe(0),
 } as const;
+
+it("orders blocking questions first and older questions earlier without Array#toSorted", () => {
+  const async = { question: entry };
+  const newer = {
+    question: { ...entry, kind: "blocking", createdAt: DateTime.makeUnsafe(2) },
+  } as const;
+  const older = {
+    question: { ...entry, kind: "blocking", createdAt: DateTime.makeUnsafe(1) },
+  } as const;
+  const entries = [async, newer, older] as const;
+  const toSorted = Object.getOwnPropertyDescriptor(Array.prototype, "toSorted")!;
+  let result;
+  try {
+    Reflect.deleteProperty(Array.prototype, "toSorted");
+    result = sortInboxEntries(entries);
+  } finally {
+    Object.defineProperty(Array.prototype, "toSorted", toSorted);
+  }
+  expect(result).toEqual([older, newer, async]);
+  expect(entries).toEqual([async, newer, older]);
+});
 
 describe("answerInboxQuestion", () => {
   // why: a question can belong to a child thread on a different server from the selected chat.

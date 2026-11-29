@@ -916,6 +916,7 @@ registerPresentedRoutes(
   }),
 );
 
+// oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- React Navigation’s stack configuration method
 export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navigator }) {
   const { width, height } = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();

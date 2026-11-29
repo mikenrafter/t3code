@@ -9,6 +9,10 @@ const UNSUPPORTED_GLOBAL_APIS = new Map([
 
 const UNSUPPORTED_METHODS = new Map([
   [
+    "with",
+    "Hermes does not implement Array#with. Copy the array first and assign at the normalized index.",
+  ],
+  [
     "toSorted",
     "Hermes does not implement Array#toSorted. Copy the array first: [...array].sort(...).",
   ],

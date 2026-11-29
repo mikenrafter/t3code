@@ -13,7 +13,7 @@ describe("t3code/no-hermes-unsupported-apis", () => {
 
   rule.valid(
     "allows other ES2023 methods Hermes ships",
-    `const last = items.findLast(Boolean); const tail = items.at(-1);`,
+    `const last = items.findLast(Boolean); const index = items.findLastIndex(Boolean); const tail = items.at(-1);`,
   );
 
   rule.valid(
@@ -41,6 +41,11 @@ describe("t3code/no-hermes-unsupported-apis", () => {
       assert.match(output, /const copy = \[\.\.\.array\]; copy\.splice\(\.\.\.\); use copy/);
     },
   );
+
+  rule.invalid("reports Array#with calls", `const updated = items.with(0, value);`, (output) => {
+    assert.match(output, /Array#with/);
+    assert.match(output, /copy/i);
+  });
 
   rule.invalid(
     "reports a static template-literal property name",

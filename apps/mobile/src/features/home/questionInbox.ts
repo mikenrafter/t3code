@@ -6,6 +6,7 @@ import type {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 interface QuestionResponseTarget {
   readonly environmentId: EnvironmentId;
@@ -30,6 +31,17 @@ export async function answerInboxQuestion(
   });
   if (result === "already-answered") await refreshQuestions(entry.environmentId);
   return result;
+}
+
+export function sortInboxEntries<
+  Entry extends { readonly question: OrchestrationV2PendingQuestion },
+>(entries: ReadonlyArray<Entry>): Entry[] {
+  return [...entries].sort(
+    (left, right) =>
+      Number(right.question.kind === "blocking") - Number(left.question.kind === "blocking") ||
+      DateTime.toEpochMillis(left.question.createdAt) -
+        DateTime.toEpochMillis(right.question.createdAt),
+  );
 }
 
 export function questionContextLine(
