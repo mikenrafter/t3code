@@ -106,7 +106,7 @@ import { useFabScroll } from "./FabScrollContext";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
-import { deriveHomeEmptyState } from "./home-empty-state";
+import { deriveHomeEmptyState, showHomeThreadList } from "./home-empty-state";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
@@ -656,7 +656,14 @@ export function HomeScreen(props: HomeScreenProps) {
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
 
-  if (!hasAnyThreads) {
+  const showThreadList = showHomeThreadList({
+    hasAnyThreads,
+    hasScopedRows: threadListV2Items.length > 0,
+    hasPendingQuestions: inboxEntries.length > 0,
+    isAndroid: Platform.OS === "android",
+  });
+
+  if (!hasAnyThreads && !showThreadList) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
@@ -783,7 +790,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  if (!showThreadList) {
     return (
       <ScreenContent surface="screen">
         <View

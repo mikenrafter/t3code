@@ -2,7 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
-import { deriveHomeEmptyState } from "./home-empty-state";
+import { deriveHomeEmptyState, showHomeThreadList } from "./home-empty-state";
 
 function connectingEnvironment(
   connectionState: "connecting" | "reconnecting",
@@ -102,3 +102,12 @@ describe("home empty state", () => {
     expect({ title, loading, showsAddEnvironment }).toEqual(expected);
   });
 });
+
+it.each([true, false])(
+  "keeps the question shelf's list mounted with no scoped rows (Android: %s)",
+  (isAndroid) => {
+    const emptyScope = { hasScopedRows: false, hasPendingQuestions: true, isAndroid };
+    expect(showHomeThreadList({ ...emptyScope, hasAnyThreads: true })).toBe(true);
+    expect(showHomeThreadList({ ...emptyScope, hasAnyThreads: false })).toBe(true);
+  },
+);

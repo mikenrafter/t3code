@@ -139,7 +139,6 @@ function layerProjectionStore(
       getAgentAwarenessSnapshot: () => Effect.die("unused awareness snapshot"),
       getShellSnapshot: () => Effect.die("unused getShellSnapshot"),
       hasOwnedQuestion: () => Effect.die("unused hasOwnedQuestion"),
-      listPendingQuestions: () => Effect.die("unused listPendingQuestions"),
       listActiveSubagentThreadIds: () => Effect.die("unused listActiveSubagentThreadIds"),
       countThreads: () => Effect.die("unused countThreads"),
       listActiveShellIndex: () => Effect.die("unused listActiveShellIndex"),

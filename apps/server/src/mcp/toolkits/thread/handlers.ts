@@ -121,13 +121,16 @@ const ownThread = Effect.fn("mcp.ownThread")(function* (target?: ThreadId) {
       message: "This tool operates only on the calling thread.",
     });
   }
-  return { threadId: context.caller.id, threads: context.threads };
+  return { caller: context.caller, threads: context.threads };
 });
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ask_async: McpToolAccess.actsAsCaller(
     Effect.fn("mcp.askAsync")(function* ({ blocking: _blocking, ...question }) {
-      const { threadId, threads } = yield* ownThread();
+      const {
+        caller: { id: threadId },
+        threads,
+      } = yield* ownThread();
       const commandId = yield* newCommandId();
       const requestId = asyncQuestionRequestId(commandId);
       yield* threads
@@ -147,6 +150,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           candidate.responseCapability.type === "message",
       );
       if (request?.status === "pending") return { status: "open" as const };
+      if (request?.status === "resolved" && request.decision === "cancel")
+        return { status: "dismissed" as const };
       if (request?.status === "resolved" && request.answers !== undefined)
         return { status: "answered" as const, answers: request.answers };
       return yield* new OrchestratorMcpFailure({
@@ -155,9 +160,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       });
     }),
   ),
+  t3_work_queue_read: McpToolAccess.readsAsCaller(
+    Effect.fn("mcp.readWorkQueue")(function* ({ threadId }) {
+      const { caller } = yield* ownThread(threadId);
+      return caller.workQueue ?? { version: 0, items: [] };
+    }),
+  ),
   t3_work_queue_set: McpToolAccess.actsAsCaller(
     Effect.fn("mcp.setWorkQueue")(function* ({ threadId: target, expectedVersion, items }) {
-      const { threadId, threads } = yield* ownThread(target);
+      const {
+        caller: { id: threadId },
+        threads,
+      } = yield* ownThread(target);
       yield* threads
         .dispatch({
           type: "thread.work-queue.set",

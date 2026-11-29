@@ -16672,6 +16672,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchSecretRequestRecord(command, events);
         break;
       case "thread.ask-async": {
+        if (command.question.options.length === 0 && command.question.allowCustomAnswer === false) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Provide an answer option or allow custom answers.",
+          });
+        }
         const context = yield* projectionStore
           .getRunningTurnContext(command.threadId)
           .pipe(mapDispatchError(command));

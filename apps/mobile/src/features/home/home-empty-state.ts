@@ -92,3 +92,14 @@ function deriveEmptyState(
     loading: false,
   };
 }
+
+export function showHomeThreadList(input: {
+  readonly hasAnyThreads: boolean;
+  readonly hasScopedRows: boolean;
+  readonly hasPendingQuestions: boolean;
+  readonly isAndroid: boolean;
+}): boolean {
+  return (
+    input.hasPendingQuestions || (input.hasAnyThreads && (!input.isAndroid || input.hasScopedRows))
+  );
+}

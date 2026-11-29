@@ -87,7 +87,11 @@ export function ThreadWorkQueue(props: {
           {gt("{done} of {total}", { done: String(done), total: String(props.queue.items.length) })}
         </Text>
       </View>
-      {props.queue.items.map(({ id, text, status, requestId }) => {
+      {props.queue.items.map(({ id, text, status: storedStatus, requestId }) => {
+        const canOpen = requestId !== undefined && props.canOpenQuestion(requestId);
+        const closedQuestion =
+          storedStatus === "waiting_on_owner" && requestId !== undefined && !canOpen;
+        const status = closedQuestion ? "done" : storedStatus;
         const content = (
           <>
             <SymbolView
@@ -110,7 +114,7 @@ export function ThreadWorkQueue(props: {
             >
               {text}
             </Text>
-            {status === "todo" ? null : (
+            {closedQuestion || status === "todo" ? null : (
               <Text
                 className={
                   status === "waiting_on_owner"
@@ -123,7 +127,7 @@ export function ThreadWorkQueue(props: {
             )}
           </>
         );
-        return requestId !== undefined && props.canOpenQuestion(requestId) ? (
+        return canOpen ? (
           <Pressable
             key={id}
             className="flex-row items-center gap-2 py-1"

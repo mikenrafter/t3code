@@ -32,7 +32,6 @@ import type {
   OrchestrationV2CheckpointScope,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PlanArtifact,
-  OrchestrationV2PendingQuestion,
   OrchestrationV2PendingQuestionCard,
   OrchestrationV2PendingRuntimeRequestSummary,
   PlanId,
@@ -638,10 +637,6 @@ export interface ProjectionStoreV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
-  readonly listPendingQuestions: (input: {
-    readonly environmentId: EnvironmentId;
-    readonly visibleThreadIds: ReadonlySet<ThreadId>;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2PendingQuestion>, ProjectionStoreV2Error>;
   readonly listActiveSubagentThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
@@ -9575,11 +9570,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const readPendingQuestionRows = (threadIds: ReadonlySet<ThreadId>) =>
       sql<{
         readonly thread_id: ThreadId;
-        readonly title: string;
         readonly request_json: string;
         readonly item_json: string;
       }>`
-        SELECT request.thread_id, thread.title, request.payload_json AS request_json,
+        SELECT request.thread_id, request.payload_json AS request_json,
           item.payload_json AS item_json
         FROM orchestration_v2_projection_runtime_requests AS request
         JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = request.thread_id
@@ -9596,7 +9590,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
     const decodePendingQuestionRows = Effect.fn("ProjectionStore.decodePendingQuestionRows")(
       function* (rows: Effect.Success<ReturnType<typeof readPendingQuestionRows>>) {
-        const questions: Array<Omit<OrchestrationV2PendingQuestion, "environmentId">> = [];
+        const questions: Array<
+          OrchestrationV2PendingQuestionCard & { readonly threadId: ThreadId }
+        > = [];
         const seen = new Set<RuntimeRequestId>();
         for (const row of rows) {
           const request = yield* decodeRuntimeRequestPayload(row.request_json);
@@ -9606,7 +9602,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           seen.add(request.id);
           questions.push({
             threadId: row.thread_id,
-            threadTitle: row.title,
             requestId: request.id,
             questions: item.questions,
             kind: request.responseCapability.type === "live" ? "blocking" : "async",
@@ -9616,15 +9611,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return questions;
       },
     );
-
-    const listPendingQuestions = Effect.fn("ProjectionStore.listPendingQuestions")(function* (
-      input: Parameters<ProjectionStoreV2Shape["listPendingQuestions"]>[0],
-    ) {
-      if (input.visibleThreadIds.size === 0) return [];
-      const rows = yield* readPendingQuestionRows(input.visibleThreadIds);
-      const questions = yield* decodePendingQuestionRows(rows);
-      return questions.map((question) => ({ ...question, environmentId: input.environmentId }));
-    }, Effect.mapError(shellSnapshotReadError));
 
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
@@ -10312,7 +10298,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
       getShellSnapshot: readOnReader(getShellSnapshot),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
-      listPendingQuestions: readOnReader(listPendingQuestions),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),

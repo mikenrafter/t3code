@@ -2590,13 +2590,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal((yield* store.getThreadShell(parentId))?.pendingRuntimeRequest?.id, approvalId);
       assert.equal((yield* store.getThreadShell(settledId))?.settledOverride, "settled");
 
-      const visibleThreadIds = new Set([parentId, childId, settledId]);
-      const list = () => store.listPendingQuestions({ environmentId, visibleThreadIds });
-      const initial = yield* list();
-      const hiddenViewer = yield* store.listPendingQuestions({
-        environmentId,
-        visibleThreadIds: new Set([hiddenId]),
-      });
+      const list = (threadIds: ReadonlyArray<ThreadId>) =>
+        orchestrator.getShellSnapshot({ threadIds }).pipe(
+          Effect.map(({ threads }) =>
+            threads
+              .flatMap((thread) =>
+                (thread.pendingQuestions ?? []).map((card) => ({
+                  ...card,
+                  environmentId,
+                  threadId: thread.id,
+                  threadTitle: thread.title,
+                })),
+              )
+              .toSorted(
+                (left, right) =>
+                  Number(right.kind === "blocking") - Number(left.kind === "blocking") ||
+                  DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
+              ),
+          ),
+        );
+      const visibleThreadIds = [parentId, childId, settledId];
+      const initial = yield* list(visibleThreadIds);
+      const hiddenViewer = yield* list([hiddenId]);
 
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
@@ -2605,14 +2620,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         requestId: second.requestId,
         answers: { scope: "Proceed" },
       });
-      const afterAnswer = yield* list();
+      const afterAnswer = yield* list(visibleThreadIds);
       yield* orchestrator.dispatch({
         type: "thread.user-input.dismiss",
         commandId: CommandId.make("inbox-dismiss-settled"),
         threadId: settledId,
         requestId: settled.requestId,
       });
-      const afterDismiss = yield* list();
+      const afterDismiss = yield* list(visibleThreadIds);
       assert.equal((yield* store.getThreadShell(parentId))?.pendingRuntimeRequest?.id, approvalId);
       assert.deepEqual(
         {
@@ -15156,13 +15171,14 @@ const callInboxPilotTool = Effect.fnUntraced(function* (
   name: string,
   args: Record<string, unknown>,
   instanceId = claudeInstanceId,
+  providerSessionId: string = threadId,
 ) {
   const server = yield* McpServer.McpServer;
   return yield* server.callTool({ name, arguments: args }).pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, {
       environmentId: inboxPilotEnvironment,
       requestNamespace: threadId,
-      thread: { threadId, providerSessionId: threadId, providerInstanceId: instanceId },
+      thread: { threadId, providerSessionId, providerInstanceId: instanceId },
       client: undefined,
       issuedAt: 0,
       capabilities: new Set(["orchestration"] as const),
@@ -15229,7 +15245,6 @@ it.effect(
           yield* createInboxPilotThread(asking);
           yield* createInboxPilotThread(other);
           const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const store = yield* ProjectionStore.ProjectionStoreV2;
           const sink = yield* EventSink.EventSinkV2;
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -15295,15 +15310,11 @@ it.effect(
           );
           assert.equal(new Set(writes.map(({ commandId }) => commandId)).size, 1);
           assert.isNotNull(writes[0]?.commandId);
-          const [entry] = yield* store.listPendingQuestions({
-            environmentId: inboxPilotEnvironment,
-            visibleThreadIds: new Set([asking, other]),
-          });
-          assert.deepInclude(entry, {
-            threadId: asking,
-            requestId: opened.requestId,
-            kind: "async",
-          });
+          const shell = (yield* orchestrator.getShellSnapshot({
+            threadIds: [asking, other],
+          })).threads.find(({ id }) => id === asking);
+          const entry = shell?.pendingQuestions?.[0];
+          assert.deepInclude(entry, { requestId: opened.requestId, kind: "async" });
           assert.equal(entry?.questions[0]?.default, "Android");
 
           yield* sink.write({
@@ -15356,26 +15367,78 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-const startInboxPilotRun = Effect.fnUntraced(function* (caller: ThreadId) {
+it.effect(
+  "dismisses an async question without sending an answer and reports it to the caller",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("inbox-dismiss-caller");
+      const other = ThreadId.make("inbox-dismiss-other");
+      yield* createInboxPilotThread(threadId);
+      yield* createInboxPilotThread(other);
+      yield* startInboxPilotRun(threadId);
+      const request = yield* askPilotQuestion(threadId);
+      yield* orchestrator.dispatch({
+        type: "thread.user-input.dismiss",
+        commandId: CommandId.make("inbox-dismiss-async"),
+        threadId,
+        requestId: request.requestId,
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        projection.messages.map(({ text }) => text),
+        ["Manage the work queue."],
+      );
+      const shell = (yield* orchestrator.getShellSnapshot({ threadIds: [threadId] })).threads[0];
+      assert.deepEqual(shell?.pendingQuestions ?? [], []);
+      assert.deepEqual(
+        (yield* callInboxPilotTool(threadId, "ask_status", request)).structuredContent,
+        { status: "dismissed" },
+      );
+      assert.isTrue((yield* callInboxPilotTool(other, "ask_status", request)).isError);
+    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+it.effect("rejects an async question without a selectable or custom answer", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("inbox-unanswerable-caller");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const { default: _default, ...prompt } = inboxPilotQuestion;
+    const result = yield* callInboxPilotTool(threadId, "ask_async", {
+      ...prompt,
+      options: [],
+      allowCustomAnswer: false,
+    });
+    assert.isTrue(result.isError);
+    assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runtimeRequests, []);
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+const startInboxPilotRun = Effect.fnUntraced(function* (caller: ThreadId, key = caller as string) {
+  const messageId = MessageId.make(`${key}:message`);
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
   yield* orchestrator.dispatch({
     type: "message.dispatch",
-    commandId: CommandId.make(`${caller}:work`),
+    commandId: CommandId.make(`${key}:work`),
     threadId: caller,
-    messageId: MessageId.make(`${caller}:message`),
+    messageId,
     text: "Manage the work queue.",
     attachments: [],
     createdBy: "user",
     creationSource: "web",
     dispatchMode: { type: "start_immediately" },
   });
-  const run = (yield* orchestrator.getThreadProjection(caller)).runs[0]!;
+  const run = (yield* orchestrator.getThreadProjection(caller)).runs.find(
+    (run) => run.userMessageId === messageId,
+  )!;
   yield* sink.write({
     events: [
       {
-        id: EventId.make(`${caller}:started`),
+        id: EventId.make(`${key}:started`),
         type: "run.updated",
         threadId: caller,
         runId: run.id,
@@ -15476,6 +15539,36 @@ it.effect("versions and reorders the caller's work queue across a provider chang
       items: ordered,
     });
     assert.isUndefined((yield* orchestrator.getThreadProjection(other)).thread.workQueue);
+    const freshSession = "inbox-work-queue-new-session";
+    yield* startInboxPilotRun(threadId, freshSession);
+    const read = yield* callInboxPilotTool(
+      threadId,
+      "t3_work_queue_read",
+      {},
+      modelSelection.instanceId,
+      freshSession,
+    );
+    assert.deepEqual(read.structuredContent, { version: 2, items: ordered });
+    const queue = read.structuredContent as { version: number; items: typeof ordered };
+    const modified = queue.items.map((item) =>
+      item.id === "checks" ? { ...item, status: "done" } : item,
+    );
+    const saved = yield* callInboxPilotTool(
+      threadId,
+      "t3_work_queue_set",
+      {
+        expectedVersion: queue.version,
+        items: modified,
+      },
+      modelSelection.instanceId,
+      freshSession,
+    );
+    assert.deepEqual(saved.structuredContent, { version: 3, items: modified });
+    assert.deepEqual(
+      (yield* callInboxPilotTool(other, "t3_work_queue_read", {})).structuredContent,
+      { version: 0, items: [] },
+    );
+    assert.isTrue((yield* callInboxPilotTool(other, "t3_work_queue_read", { threadId })).isError);
   }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
 );
 

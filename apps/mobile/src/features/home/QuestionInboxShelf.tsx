@@ -65,7 +65,7 @@ export function AnswerSheet(props: {
       multiSelect: field.multiSelect ?? false,
     })),
     responseCapability: question.kind === "blocking" ? ("live" as const) : ("message" as const),
-    dismissible: false,
+    dismissible: question.kind === "async",
   };
   const actions = useThreadRequests(thread, null, pendingQuestion);
   const visibleTurnItems = useThreadVisibleTurnItems({
@@ -164,7 +164,10 @@ export function AnswerSheet(props: {
               onSelectOption={actions.onSelectUserInputOption}
               onChangeCustomAnswer={actions.onChangeUserInputCustomAnswer}
               onSubmit={submit}
-              onDismiss={actions.onDismissUserInput}
+              onDismiss={async () => {
+                const result = await actions.onDismissUserInput();
+                if (result?._tag === "Success") props.onAnswered();
+              }}
             />
           )}
           {!resolved && status === "failed" ? (

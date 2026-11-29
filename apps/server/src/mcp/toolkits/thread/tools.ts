@@ -273,9 +273,18 @@ const AskStatusTool = Tool.make("ask_status", {
   description: "Read the status of an asynchronous question from the calling thread.",
   parameters: Schema.Struct({ requestId: RuntimeRequestId }),
   success: Schema.Union([
-    Schema.Struct({ status: Schema.Literal("open") }),
+    Schema.Struct({ status: Schema.Literals(["open", "dismissed"]) }),
     Schema.Struct({ status: Schema.Literal("answered"), answers: ProviderUserInputAnswers }),
   ]),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const WorkQueueReadTool = Tool.make("t3_work_queue_read", {
+  ...commandTool,
+  description: "Read the calling thread's work queue in order, with its current version.",
+  parameters: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
+  success: OrchestrationV2WorkQueue,
 })
   .annotate(Tool.Readonly, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -294,6 +303,7 @@ const WorkQueueSetTool = Tool.make("t3_work_queue_set", {
 export const ThreadToolkit = Toolkit.make(
   AskAsyncTool,
   AskStatusTool,
+  WorkQueueReadTool,
   WorkQueueSetTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
