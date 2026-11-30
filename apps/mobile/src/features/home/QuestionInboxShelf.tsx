@@ -244,8 +244,32 @@ export function QuestionInboxShelf(props: {
             const project = props.projectByKey.get(
               scopedProjectKey(thread.environmentId, thread.projectId),
             );
-            const blocking = question.kind === "blocking";
-            const tone = blocking ? "text-danger-foreground" : "text-warning-foreground";
+            const urgency =
+              question.kind === "blocking" ? "blocking" : (question.urgency ?? "waiting");
+            const badge = (
+              {
+                blocking: {
+                  icon: "exclamationmark.circle",
+                  tint: "accent-danger-foreground",
+                  tone: "text-danger-foreground",
+                  label: gt("Blocking"),
+                },
+                waiting: {
+                  icon: "clock",
+                  tint: "accent-warning-foreground",
+                  tone: "text-warning-foreground",
+                  label: gt("Waiting"),
+                },
+                default: {
+                  icon: "arrow.right.circle",
+                  tint: "accent-adaptive-emerald-700-300",
+                  tone: "text-adaptive-emerald-700-300",
+                  label: gt("Default", {
+                    $context: "question urgency, work can proceed with a fallback",
+                  }),
+                },
+              } as const
+            )[urgency];
             const more = question.questions.length - 1;
             return (
               <Pressable
@@ -284,16 +308,12 @@ export function QuestionInboxShelf(props: {
                 <View className="items-end gap-1">
                   <View className="flex-row items-center gap-1">
                     <SymbolView
-                      name={blocking ? "exclamationmark.circle" : "clock"}
+                      name={badge.icon}
                       size={13}
-                      tintColorClassName={
-                        blocking ? "accent-danger-foreground" : "accent-warning-foreground"
-                      }
+                      tintColorClassName={badge.tint}
                       type="monochrome"
                     />
-                    <Text className={cn("text-xs font-t3-bold", tone)}>
-                      {blocking ? gt("Blocking") : gt("Waiting")}
-                    </Text>
+                    <Text className={cn("text-xs font-t3-bold", badge.tone)}>{badge.label}</Text>
                   </View>
                   <Text className="font-sans text-xs text-foreground-muted">
                     {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}

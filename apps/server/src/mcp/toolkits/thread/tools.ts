@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpEnvironmentTarget,
   OrchestrationV2WorkQueue,
+  OrchestrationV2QuestionUrgency,
   OrchestrationV2UserInputQuestion,
   ScheduledTaskId,
   ScheduledTask,
@@ -264,6 +265,12 @@ const AskAsyncTool = Tool.make("ask_async", {
   parameters: Schema.Struct({
     ...OrchestrationV2UserInputQuestion.fields,
     blocking: Schema.optional(Schema.Literal(false)),
+    urgency: Schema.optional(
+      OrchestrationV2QuestionUrgency.annotate({
+        description:
+          "Inbox badge. Use blocking when dependent work needs an answer, waiting when other work can continue, and default when a fallback applies. The tool always returns immediately. Omit for waiting.",
+      }),
+    ),
   }),
   success: Schema.Struct({ requestId: RuntimeRequestId }),
 }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);

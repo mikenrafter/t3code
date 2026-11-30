@@ -126,7 +126,7 @@ const ownThread = Effect.fn("mcp.ownThread")(function* (target?: ThreadId) {
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ask_async: McpToolAccess.actsAsCaller(
-    Effect.fn("mcp.askAsync")(function* ({ blocking: _blocking, ...question }) {
+    Effect.fn("mcp.askAsync")(function* ({ blocking: _blocking, urgency, ...question }) {
       const {
         caller: { id: threadId },
         threads,
@@ -134,7 +134,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const commandId = yield* newCommandId();
       const requestId = asyncQuestionRequestId(commandId);
       yield* threads
-        .dispatch({ type: "thread.ask-async", commandId, threadId, requestId, question })
+        .dispatch({
+          type: "thread.ask-async",
+          commandId,
+          threadId,
+          requestId,
+          question,
+          ...(urgency === undefined ? {} : { urgency }),
+        })
         .pipe(Effect.mapError(dispatchFailure));
       return { requestId };
     }),

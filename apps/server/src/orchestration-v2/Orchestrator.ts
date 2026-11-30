@@ -16756,6 +16756,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             requestId: command.requestId,
             questions: [command.question],
             responseMode: "message",
+            ...(command.urgency === undefined ? {} : { urgency: command.urgency }),
           },
         });
         break;

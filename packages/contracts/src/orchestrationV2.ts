@@ -1623,10 +1623,13 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
 
+export const OrchestrationV2QuestionUrgency = Schema.Literals(["blocking", "waiting", "default"]);
+
 export const OrchestrationV2PendingQuestionCard = Schema.Struct({
   requestId: RuntimeRequestId,
   questions: Schema.Array(OrchestrationV2UserInputQuestion),
   kind: Schema.Literals(["blocking", "async"]),
+  urgency: Schema.optional(OrchestrationV2QuestionUrgency),
   createdAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2PendingQuestionCard = typeof OrchestrationV2PendingQuestionCard.Type;
@@ -2020,6 +2023,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     questions: Schema.Array(OrchestrationV2UserInputQuestion),
     questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
     responseMode: Schema.optional(Schema.Literal("message")),
+    urgency: Schema.optional(OrchestrationV2QuestionUrgency),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2932,6 +2936,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     questions: Schema.Array(OrchestrationV2UserInputQuestion),
     questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
     responseMode: Schema.optional(Schema.Literal("message")),
+    urgency: Schema.optional(OrchestrationV2QuestionUrgency),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3929,6 +3934,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     requestId: RuntimeRequestId,
     question: OrchestrationV2UserInputQuestion,
+    urgency: Schema.optional(OrchestrationV2QuestionUrgency),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.work-queue.set"),

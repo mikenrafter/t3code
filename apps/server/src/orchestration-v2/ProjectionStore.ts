@@ -9610,6 +9610,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             requestId: request.id,
             questions: item.questions,
             kind: request.responseCapability.type === "live" ? "blocking" : "async",
+            ...(item.urgency === undefined ? {} : { urgency: item.urgency }),
             createdAt: request.createdAt,
           });
         }
@@ -9731,15 +9732,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const statesByThreadId = new Map(states.map((state) => [state.thread.id, state]));
 
       const questionsByThread = new Map<ThreadId, OrchestrationV2PendingQuestionCard[]>();
-      for (const {
-        threadId,
-        requestId,
-        questions,
-        kind,
-        createdAt,
-      } of yield* decodePendingQuestionRows(pendingQuestionRows)) {
+      for (const { threadId, ...card } of yield* decodePendingQuestionRows(pendingQuestionRows)) {
         const cards = questionsByThread.get(threadId) ?? [];
-        cards.push({ requestId, questions, kind, createdAt });
+        cards.push(card);
         questionsByThread.set(threadId, cards);
       }
       const shells = states
@@ -10277,14 +10272,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(questions.length === 0
                 ? {}
                 : {
-                    pendingQuestions: questions.map(
-                      ({ requestId, questions, kind, createdAt }) => ({
-                        requestId,
-                        questions,
-                        kind,
-                        createdAt,
-                      }),
-                    ),
+                    pendingQuestions: questions.map(({ threadId: _threadId, ...card }) => card),
                   }),
             };
           }),
