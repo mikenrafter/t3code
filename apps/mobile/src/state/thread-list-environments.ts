@@ -6,6 +6,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { recoveryChatsEnabled } from "@t3tools/client-runtime/state/recovery-chats";
 
 export type ThreadListProvider = Pick<
   ServerProvider,
@@ -29,6 +30,7 @@ function selectEnvironment(config: ServerConfig, isConnected: boolean) {
     ),
     machineKind: resolveEnvironmentMachineKind(config),
     capabilities: config.environment.capabilities,
+    recoveryChatsEnabled: recoveryChatsEnabled(config),
     snoozePresets: config.settings.snoozePresets,
   };
 }
@@ -62,10 +64,11 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
   const loadedEnvironmentIds = new Set<EnvironmentId>();
   const autoSettleOptOutEnvironmentIds = new Set<EnvironmentId>();
   const reorderableEnvironmentIds = new Set<EnvironmentId>();
+  const recoveryChatsEnvironmentIds = new Set<EnvironmentId>();
   const snoozePresetsByEnvironmentId = new Map<EnvironmentId, ListEnvironment["snoozePresets"]>();
   for (const [
     id,
-    { providers, machineKind, capabilities, isConnected, snoozePresets },
+    { providers, machineKind, capabilities, isConnected, snoozePresets, recoveryChatsEnabled },
   ] of environments) {
     providersByEnvironmentId.set(id, providers);
     snoozePresetsByEnvironmentId.set(id, snoozePresets);
@@ -73,6 +76,7 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
     loadedEnvironmentIds.add(id);
     if (capabilities.threadAutoSettleOptOut === true) autoSettleOptOutEnvironmentIds.add(id);
     if (isConnected) reorderableEnvironmentIds.add(id);
+    if (recoveryChatsEnabled) recoveryChatsEnvironmentIds.add(id);
   }
   return {
     providersByEnvironmentId,
@@ -84,6 +88,7 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
     pinReorderEnvironmentIds: reorderableEnvironmentIds,
     activeReorderEnvironmentIds: reorderableEnvironmentIds,
     titleRegenerationEnvironmentIds: loadedEnvironmentIds,
+    recoveryChatsEnvironmentIds,
     snoozePresetsByEnvironmentId,
   };
 }
@@ -114,6 +119,7 @@ export function createThreadListEnvironmentsAtom(
         prior.machineKind === selected.machineKind &&
         prior.isConnected === selected.isConnected &&
         prior.snoozePresets === selected.snoozePresets &&
+        prior.recoveryChatsEnabled === selected.recoveryChatsEnabled &&
         capabilityKeys.every(
           (key) => (prior.capabilities[key] === true) === (selected.capabilities[key] === true),
         );

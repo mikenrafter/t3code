@@ -1,6 +1,6 @@
 import { QuestionInboxShelf } from "./QuestionInboxShelf";
-import { sortInboxEntries } from "./questionInbox";
-import { questionInboxThreadsAtom } from "../../state/threads";
+import { inboxQuestionsForThread, inboxQuestionTarget, sortInboxEntries } from "./questionInbox";
+import { visibleQuestionInboxThreadsAtom } from "../../state/threads";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -12,12 +12,22 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  indexRecoveryChatRows,
+  recoveryChatIncidentDetails,
+  recoveryChatRelatedRows,
+  recoveryChatRowDetails,
+  recoveryChatThreadKey,
+  type RecoveryChatStatus,
+} from "@t3tools/client-runtime/state/recovery-chats";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -64,7 +74,7 @@ import {
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadMessageJump, requestThreadQuestionJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import { useThreadListV2 } from "../threads/useThreadListV2";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
@@ -88,9 +98,11 @@ import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-reque
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import {
   threadListV2ListItemsAreEqual,
+  withThreadListV2Dividers,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   type ThreadListV2ListItem,
+  type ThreadListV2ThreadListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
@@ -107,6 +119,10 @@ import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState, showHomeThreadList } from "./home-empty-state";
+
+const RECOVERY_RELATED_ENTER = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+const RECOVERY_RELATED_EXIT = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
+type RecoveryHint = "threadActions" | "openThread";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
@@ -413,19 +429,16 @@ export function HomeScreen(props: HomeScreenProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
+    recoveryChatsEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
-  const questionThreads = useAtomValue(questionInboxThreadsAtom);
+  const questionThreads = useAtomValue(visibleQuestionInboxThreadsAtom);
   const inboxEntries = sortInboxEntries(
     questionThreads.flatMap((thread) =>
-      (thread.source.pendingQuestions ?? []).map((question) => ({
+      inboxQuestionsForThread(thread).map((question) => ({
         thread,
-        question: {
-          ...question,
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-          threadTitle: thread.title,
-        },
+        question,
+        openInThread: question.secret === true,
       })),
     ),
   );
@@ -433,7 +446,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
-    items: threadListV2Items,
+    items: ungroupedListItems,
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
@@ -455,10 +468,88 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
+    recoveryChatsEnvironmentIds,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const [expandedRecoveryGroups, setExpandedRecoveryGroups] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [recoveryHint, setRecoveryHint] = useState<{ key: string; hint: RecoveryHint } | null>(
+    null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expires the inline gesture prompt with the mounted list
+  useEffect(() => {
+    if (recoveryHint === null) return;
+    const timer = setTimeout(() => setRecoveryHint(null), 2_000);
+    return () => clearTimeout(timer);
+  }, [recoveryHint]);
+  const changeRecoveryDisclosure = (key: string, expanded: boolean, hint?: RecoveryHint) => {
+    setExpandedRecoveryGroups((current) => {
+      if (current.has(key) === expanded) return current;
+      const next = new Set(current);
+      if (expanded) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+    setRecoveryHint((current) => (hint ? { key, hint } : current?.key === key ? null : current));
+  };
+  const recoveryRows = useMemo(() => {
+    if (hasSearchQuery || recoveryChatsEnvironmentIds.size === 0) return null;
+    const itemsByThreadKey = new Map<string, ThreadListV2ThreadListItem>();
+    const statusByThreadKey = new Map<string, RecoveryChatStatus>();
+    let status: RecoveryChatStatus = "normal";
+    for (const item of ungroupedListItems) {
+      if (item.type === "v2-working-shelf") status = "working";
+      else if (item.type === "v2-snoozed-shelf") status = "snoozed";
+      else if (item.type === "v2-settled-shelf") break;
+      else if (
+        item.type === "v2-thread" &&
+        item.item.thread.source.recoveryGroup !== undefined &&
+        recoveryChatsEnvironmentIds.has(item.item.thread.environmentId)
+      ) {
+        const key = recoveryChatThreadKey(item.item.thread);
+        itemsByThreadKey.set(key, item);
+        statusByThreadKey.set(key, status);
+      }
+    }
+    const index = indexRecoveryChatRows(
+      [...itemsByThreadKey.values()].map((item) => item.item.thread),
+      recoveryChatsEnvironmentIds,
+      statusByThreadKey,
+    );
+    if (index.primaryByThreadKey.size === 0) return null;
+    const foldedCount = { working: 0, snoozed: 0 };
+    for (const key of index.relatedThreadKeys) {
+      const status = statusByThreadKey.get(key);
+      if (status === "working" || status === "snoozed") foldedCount[status] += 1;
+    }
+    return { ...index, itemsByThreadKey, foldedCount };
+  }, [hasSearchQuery, recoveryChatsEnvironmentIds, ungroupedListItems]);
+  const threadListV2Items =
+    recoveryRows === null &&
+    (hasSearchQuery ||
+      recoveryChatsEnvironmentIds.size === 0 ||
+      (workingShelfExpanded && snoozedShelfExpanded))
+      ? ungroupedListItems
+      : withThreadListV2Dividers(
+          ungroupedListItems.flatMap<ThreadListV2ListItem>((item) => {
+            if (item.type === "v2-working-shelf" || item.type === "v2-snoozed-shelf") {
+              const shelf = item.type === "v2-working-shelf" ? "working" : "snoozed";
+              const count = item.count - (recoveryRows?.foldedCount[shelf] ?? 0);
+              return count <= 0 ? [] : count === item.count ? [item] : [{ ...item, count }];
+            }
+            if (item.type !== "v2-thread") return [item];
+            if (item.item.hiddenByShelf) return [];
+            const key = recoveryChatThreadKey(item.item.thread);
+            if (recoveryRows?.relatedThreadKeys.has(key)) return [];
+            const primary = recoveryRows?.primaryByThreadKey.get(key);
+            return primary
+              ? [{ ...item, key: `v2-recovery:${encodeURIComponent(primary.key)}` }]
+              : [item];
+          }),
+        );
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -546,15 +637,81 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    const primary = recoveryRows?.primaryByThreadKey.get(recoveryChatThreadKey(item.item.thread));
+    if (recoveryRows === null || primary === undefined) return renderThreadRow(item);
+    const expanded = expandedRecoveryGroups.has(primary.key);
+    return (
+      <View collapsable={false}>
+        {renderThreadRow(item, {
+          expanded,
+          hint: recoveryHint?.key === primary.key ? recoveryHint.hint : undefined,
+          onAccessibilityToggle: () => changeRecoveryDisclosure(primary.key, !expanded),
+          onSwipeExpand: () => changeRecoveryDisclosure(primary.key, true),
+          onLongPressExpand: () => changeRecoveryDisclosure(primary.key, true, "threadActions"),
+          onTapCollapse: () => changeRecoveryDisclosure(primary.key, false, "openThread"),
+        })}
+        {expanded ? (
+          <Animated.View
+            entering={RECOVERY_RELATED_ENTER}
+            exiting={RECOVERY_RELATED_EXIT}
+            className="ml-5 mt-1 border-l border-border-subtle pl-2"
+          >
+            {recoveryChatRelatedRows(primary.group.related).map(
+              ({ thread, startsEarlierEpisode }) => {
+                const related = recoveryRows.itemsByThreadKey.get(recoveryChatThreadKey(thread));
+                return related ? (
+                  <View key={related.key}>
+                    {startsEarlierEpisode ? (
+                      <View accessible={false} className="mx-1 my-1.5 h-px bg-border-subtle" />
+                    ) : null}
+                    {renderThreadRow(related, undefined, item.key)}
+                  </View>
+                ) : null;
+              },
+            )}
+          </Animated.View>
+        ) : null}
+      </View>
+    );
+  };
+  const renderThreadRow = (
+    item: ThreadListV2ThreadListItem,
+    recoveryDisclosure?: ComponentProps<typeof ThreadListV2Row>["recoveryDisclosure"],
+    relatedTo?: string,
+  ) => {
     const thread = item.item.thread;
+    const project =
+      projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null;
+    const providerInstance = resolveProviderInstance(thread);
+    const providers = providersByEnvironmentId.get(thread.environmentId);
+    const grouped = recoveryDisclosure !== undefined || relatedTo !== undefined;
+    const recoveryProvider = grouped
+      ? providers?.find((provider) => provider.instanceId === thread.modelSelection.instanceId)
+      : undefined;
+    const recoveryDetails = grouped
+      ? recoveryChatRowDetails(
+          thread,
+          recoveryProvider ? resolveProviderInstanceDisplayName(recoveryProvider) : undefined,
+          project?.title,
+          m,
+        )
+      : undefined;
+    const recoveryIncident =
+      !grouped && recoveryChatsEnvironmentIds.has(thread.environmentId)
+        ? recoveryChatIncidentDetails(thread, m)
+        : undefined;
     return (
       <ThreadListV2Row
+        key={recoveryDisclosure ? scopedThreadKey(thread.environmentId, thread.id) : undefined}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        recoveryDetails={recoveryDetails}
+        recoveryIncident={recoveryIncident}
+        recoveryDisclosure={recoveryDisclosure}
         openQuestionCount={item.item.openQuestionCount ?? 0}
         workQueueProgress={item.item.workQueueProgress}
         hasQueuedMessages={item.hasQueuedMessages}
@@ -565,9 +722,9 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
-        project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
-        providerInstance={resolveProviderInstance(thread)}
-        providers={providersByEnvironmentId.get(thread.environmentId)}
+        project={project}
+        providerInstance={providerInstance}
+        providers={providers}
         environmentLabel={
           Object.keys(props.savedConnectionsById).length > 1
             ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
@@ -615,7 +772,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}
-        activationKey={item.key}
+        activationKey={relatedTo ?? item.key}
       />
     );
   };
@@ -632,6 +789,9 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKey,
     threadSearchMatchByKey,
     workingShelfEnabled,
+    expandedRecoveryGroups,
+    recoveryHint,
+    recoveryRows,
   };
 
   const hasAnyThreads =
@@ -734,12 +894,20 @@ export function HomeScreen(props: HomeScreenProps) {
       ) : null}
       <QuestionInboxShelf
         entries={inboxEntries}
+        onSwipeableWillOpen={handleSwipeableWillOpen}
+        onSwipeableClose={handleSwipeableClose}
         projectByKey={projectByKey}
         now={now}
         environmentLabel={(thread) =>
           props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId
         }
-        onOpenThread={onSelectThread}
+        onOpenThread={(thread, question) => {
+          requestThreadQuestionJump(
+            scopedThreadKey(thread.environmentId, thread.id),
+            inboxQuestionTarget(question),
+          );
+          onSelectThread(thread);
+        }}
       />
     </>
   );

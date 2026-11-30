@@ -22,6 +22,10 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import type {
+  RecoveryChatIncidentDetails,
+  RecoveryChatRowDetails,
+} from "@t3tools/client-runtime/state/recovery-chats";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
@@ -758,6 +762,67 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+interface RecoveryDisclosure {
+  readonly expanded: boolean;
+  readonly hint: "threadActions" | "openThread" | undefined;
+  readonly onAccessibilityToggle: () => void;
+  readonly onSwipeExpand: () => void;
+  readonly onLongPressExpand: () => void;
+  readonly onTapCollapse: () => void;
+}
+
+function RecoveryDetailsText(props: {
+  readonly details: RecoveryChatIncidentDetails & { readonly metadata?: string };
+  readonly hint: string | undefined;
+  readonly selected: boolean;
+}) {
+  const metadata = props.hint ?? props.details.metadata;
+  return (
+    <View className="mt-0.5 gap-0.5">
+      {metadata ? (
+        <Text
+          accessibilityLiveRegion={props.hint ? "polite" : undefined}
+          className={cn(
+            "text-xs",
+            props.hint && "font-t3-semibold",
+            props.selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : props.hint
+                ? "text-primary"
+                : "text-foreground-muted",
+          )}
+        >
+          {metadata}
+        </Text>
+      ) : null}
+      {props.details.reason ? (
+        <Text
+          className={cn(
+            "text-xs",
+            props.selected
+              ? selectedThreadRowColors.foregroundClassName
+              : "text-warning-foreground",
+          )}
+        >
+          {props.details.reason}
+        </Text>
+      ) : null}
+      {props.details.modelChange ? (
+        <Text
+          className={cn(
+            "text-xs",
+            props.selected
+              ? selectedThreadRowColors.foregroundClassName
+              : "text-warning-foreground",
+          )}
+        >
+          {props.details.modelChange}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -771,6 +836,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly project: EnvironmentProject | null;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
+  readonly recoveryDetails?: RecoveryChatRowDetails | undefined;
+  readonly recoveryIncident?: RecoveryChatIncidentDetails | undefined;
+  readonly recoveryDisclosure?: RecoveryDisclosure | undefined;
   readonly environmentLabel: string | null;
   readonly openQuestionCount?: number;
   readonly workQueueProgress?: { readonly done: number; readonly total: number } | undefined;
@@ -906,6 +974,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const snoozeWakeLabelText =
     props.snoozeWakeLabelText === undefined ? undefined : m(props.snoozeWakeLabelText);
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  const { recoveryDetails, recoveryDisclosure } = props;
+  const recoveryPresentation = recoveryDetails ?? props.recoveryIncident;
+  const recoveryHint =
+    recoveryDisclosure?.hint === "threadActions"
+      ? gt("Long press again for thread actions")
+      : recoveryDisclosure?.hint === "openThread"
+        ? gt("Tap again to open the thread")
+        : undefined;
   const baseAccessibilityLabel = threadListV2RowAccessibilityLabel(
     {
       title: thread.title,
@@ -926,8 +1002,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
+  const rowAccessibilityLabel = recoveryPresentation
+    ? [
+        recoveryDetails?.role,
+        baseAccessibilityLabel,
+        recoveryHint ?? recoveryDetails?.metadata,
+        recoveryPresentation.reason,
+        recoveryPresentation.modelChange,
+        hostPressure?.title,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : hostPressure === null
       ? baseAccessibilityLabel
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
 
@@ -949,6 +1035,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ],
     [gt, hostPressure, prBadgeLabel, showsWoke],
   );
+  const recoveryAccessibilityActions = recoveryDisclosure
+    ? [
+        ...rowAccessibilityActions,
+        {
+          name: "toggleRelatedChats",
+          label: recoveryDisclosure.expanded ? gt("Hide related chats") : gt("Show related chats"),
+        },
+      ]
+    : rowAccessibilityActions;
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
@@ -1388,15 +1483,32 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const canSwipe =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
-  const swipeAccessibilityHint = !canSwipe
-    ? gt("Opens the thread")
-    : secondaryAction === null
-      ? primaryAction.swipeHint
-      : primaryAction.swipeSnoozeHint;
+  const swipeAccessibilityHint = recoveryDisclosure
+    ? recoveryDisclosure.expanded
+      ? gt("Hides related chats. Touch and hold for thread actions.")
+      : gt("Opens the thread. Touch and hold or swipe left to show related chats.")
+    : !canSwipe
+      ? gt("Opens the thread")
+      : secondaryAction === null
+        ? primaryAction.swipeHint
+        : primaryAction.swipeSnoozeHint;
 
   const titleTextInset = props.project ? projectIconSize + 8 : 0;
+  const recoveryRoleLabel = recoveryDetails ? (
+    <Text
+      className={cn(
+        "text-xs",
+        selected ? selectedThreadRowColors.mutedForegroundClassName : "text-foreground-muted",
+      )}
+    >
+      {recoveryDetails.role}
+    </Text>
+  ) : null;
   const cardContent = (
     <>
+      {recoveryRoleLabel ? (
+        <View style={{ paddingLeft: titleTextInset }}>{recoveryRoleLabel}</View>
+      ) : null}
       <View className="flex-row items-start gap-2">
         {props.project ? (
           <View className="justify-center" style={{ height: titleLineHeight }}>
@@ -1419,7 +1531,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : rowAppearance.foregroundClassName,
             isRegeneratingTitle && "opacity-55",
           )}
-          numberOfLines={2}
+          numberOfLines={recoveryDetails ? undefined : 2}
           onTextLayout={
             Platform.OS === "android"
               ? ({ nativeEvent }) => {
@@ -1529,6 +1641,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           )}
         </View>
       </View>
+      {recoveryPresentation ? (
+        <View style={{ paddingLeft: titleTextInset }}>
+          <RecoveryDetailsText
+            details={recoveryPresentation}
+            hint={recoveryHint}
+            selected={selected}
+          />
+        </View>
+      ) : null}
       {props.workQueueProgress ? (
         <View style={{ paddingLeft: titleTextInset }}>
           <WorkQueueProgress {...props.workQueueProgress} />
@@ -1545,7 +1666,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         </View>
       ) : null}
       <View className="mt-1 flex-row items-center gap-2" style={{ paddingLeft: titleTextInset }}>
-        {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+        {(rawStatus === "failed" || rawStatus === "limited") &&
+        thread.runtime?.lastError &&
+        thread.runtime.lastError !== recoveryPresentation?.reason ? (
           <Text
             className={cn(
               "flex-1 text-xs",
@@ -1671,6 +1794,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
+  const handleAccessibilityAction = (event: { nativeEvent: { actionName: string } }) => {
+    if (event.nativeEvent.actionName === "toggleRelatedChats")
+      recoveryDisclosure?.onAccessibilityToggle();
+    if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
+    if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+    if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
+      showThreadHostPressureNote(hostPressure);
+    }
+  };
+  const handleRowPress = (close: () => void) => {
+    close();
+    if (recoveryDisclosure?.expanded) recoveryDisclosure.onTapCollapse();
+    else selectThread();
+  };
+  const onLongPress =
+    recoveryDisclosure?.expanded === false ? recoveryDisclosure.onLongPressExpand : undefined;
   const rowContent = (close: () => void) =>
     variant === "card" ? (
       <RowPressable
@@ -1681,19 +1820,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityHint={swipeAccessibilityHint}
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole="button"
-        accessibilityState={{ selected }}
-        accessibilityActions={rowAccessibilityActions}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
-          if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-          if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-            showThreadHostPressureNote(hostPressure);
-          }
-        }}
-        onPress={() => {
-          close();
-          selectThread();
-        }}
+        accessibilityState={{ selected, expanded: recoveryDisclosure?.expanded }}
+        accessibilityActions={recoveryAccessibilityActions}
+        onAccessibilityAction={handleAccessibilityAction}
+        onPress={() => handleRowPress(close)}
+        onLongPress={onLongPress}
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
@@ -1715,12 +1846,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityHint={swipeAccessibilityHint}
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole="button"
-        accessibilityState={{ selected }}
+        accessibilityState={{ selected, expanded: recoveryDisclosure?.expanded }}
+        accessibilityActions={recoveryDisclosure ? recoveryAccessibilityActions : undefined}
+        onAccessibilityAction={recoveryDisclosure ? handleAccessibilityAction : undefined}
         className={rowAppearance.className}
-        onPress={() => {
-          close();
-          selectThread();
-        }}
+        onPress={() => handleRowPress(close)}
+        onLongPress={onLongPress}
         style={rowAppearance.style}
       >
         <View
@@ -1743,6 +1874,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </View>
           ) : null}
           <View className="min-w-0 flex-1">
+            {recoveryRoleLabel}
             <Text
               className={cn(
                 "text-base",
@@ -1751,11 +1883,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   : rowAppearance.mutedForegroundClassName,
                 isRegeneratingTitle && "opacity-55",
               )}
-              numberOfLines={1}
+              numberOfLines={recoveryDetails ? undefined : 1}
             >
               {thread.title}
             </Text>
-            {providerNameLabel ? (
+            {!recoveryDetails && providerNameLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1768,6 +1900,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               >
                 {providerNameLabel}
               </Text>
+            ) : null}
+            {recoveryPresentation ? (
+              <RecoveryDetailsText
+                details={recoveryPresentation}
+                hint={recoveryHint}
+                selected={selected}
+              />
             ) : null}
             {props.searchMatch ? (
               <ThreadSearchMatchExcerpt
@@ -1797,8 +1936,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
-  if (!canSwipe)
+  if (!canSwipe && !recoveryDisclosure)
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+
+  const recoverySwipeAction = recoveryDisclosure
+    ? {
+        accessibilityLabel: gt("Show related chats"),
+        icon: "chevron.right" as const,
+        label: gt("Show related chats"),
+        labelLines: 2 as const,
+        fullSwipeLabel: gt("Release to show chats"),
+        rotatesOnFullSwipe: true,
+        onPress: recoveryDisclosure.onSwipeExpand,
+      }
+    : undefined;
 
   return (
     <View collapsable={false}>
@@ -1811,33 +1962,39 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         backgroundColor={rowAppearance.swipeBackgroundColor}
         compactActions={variant === "slim"}
         containerStyle={rowAppearance.swipeContainerStyle}
+        enabled={!recoveryDisclosure?.expanded}
         enableTrackpadSwipe
         fullSwipeAction="primary"
+        fullSwipeOnly={recoveryDisclosure !== undefined}
         fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
         listAnimatesLayout
         onDelete={handleDelete}
         onSwipeableClose={props.onSwipeableClose}
         onSwipeableWillOpen={props.onSwipeableWillOpen}
-        primaryAction={primaryAction}
-        secondaryAction={secondaryAction}
+        primaryAction={recoverySwipeAction ?? primaryAction}
+        secondaryAction={recoveryDisclosure ? null : secondaryAction}
         resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >
-        {(close) => (
-          <Menu
-            accessibilityLabel={rowAccessibilityLabel}
-            actions={
-              triageOnly
-                ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-                : menuActions
-            }
-            onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
-          >
-            {rowContent(close)}
-          </Menu>
-        )}
+        {(close) =>
+          canSwipe && recoveryDisclosure?.expanded !== false ? (
+            <Menu
+              accessibilityLabel={rowAccessibilityLabel}
+              actions={
+                triageOnly
+                  ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+                  : menuActions
+              }
+              onPressAction={handleMenuAction}
+              shouldOpenOnLongPress
+            >
+              {rowContent(close)}
+            </Menu>
+          ) : (
+            rowContent(close)
+          )
+        }
       </ThreadSwipeable>
     </View>
   );

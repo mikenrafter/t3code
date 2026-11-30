@@ -16,6 +16,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
+  OrchestrationV2ThreadShellJson,
   NodeId,
   PlanId,
   ProjectId,
@@ -10020,7 +10021,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("selects the latest waiting secret only from active runs", () =>
+  it.effect("lists pending secret cards from active runs and selects the latest for user wait", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
@@ -10071,6 +10072,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* assertShellIndexCoversShells();
       const secretOnlyShell = (yield* projectionStore.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
+      );
+      const expectedSecretQuestions = ["secret:a", "secret:b"].map((id) => ({
+        turnItemId: TurnItemId.make(id),
+        label: "Test credential",
+        kind: "blocking" as const,
+        createdAt: now,
+      }));
+      assert.deepEqual(secretOnlyShell?.pendingSecretQuestions, expectedSecretQuestions);
+      assert.deepEqual(
+        (yield* projectionStore.getThreadShell(threadId))?.pendingSecretQuestions,
+        expectedSecretQuestions,
+      );
+      const encoded = yield* Schema.encodeEffect(OrchestrationV2ThreadShellJson)(secretOnlyShell!);
+      assert.deepEqual(
+        encoded.pendingSecretQuestions,
+        expectedSecretQuestions.map((card) => ({ ...card, createdAt: DateTime.formatIso(now) })),
       );
       const secretOnlyProjection = yield* projectionStore.getThreadProjection(threadId);
       for (const shell of [
@@ -10163,6 +10180,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const projection = yield* projectionStore.getThreadProjection(threadId);
         const memoryShell = ProjectionStore.threadShellFromProjection(projection);
         const terminal = status === "completed" || status === "rolled_back";
+        assert.deepEqual(
+          thread?.pendingSecretQuestions,
+          terminal ? undefined : expectedSecretQuestions,
+        );
         assert.deepEqual(
           [thread?.pendingRuntimeRequest?.id, memoryShell.pendingRuntimeRequest?.id],
           terminal ? [requestId, requestId] : ["secret:b", "secret:b"],

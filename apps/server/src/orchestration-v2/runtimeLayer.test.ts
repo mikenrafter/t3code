@@ -29,6 +29,8 @@ import {
   IssueTrackerKind,
   MessageId,
   NodeId,
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadRecoveryRegisterInput,
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
@@ -67,6 +69,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -15968,4 +15971,474 @@ it.effect.each([
         layerInboxPilotMcp.pipe(Layer.provideMerge(Layer.fresh(layerInboxPilotRuntime))),
       ),
     ),
+);
+
+const callRecoveryRegistration = Effect.fnUntraced(function* (
+  input: typeof OrchestratorMcpThreadRecoveryRegisterInput.Type,
+) {
+  const server = yield* McpServer.McpServer;
+  const response = yield* server
+    .callTool({ name: "t3_thread_recovery_register", arguments: input })
+    .pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("recovery-registration-environment"),
+        requestNamespace: "recovery-registration-client",
+        client: {
+          sessionId: "recovery-registration-client",
+          label: "Recovery CLI",
+          access: "full-access",
+        },
+        thread: undefined,
+        issuedAt: 0,
+        capabilities: new Set(["orchestration"] as const),
+      }),
+      Effect.provideService(McpSchema.McpServerClient, inboxPilotClient),
+      Effect.result,
+    );
+
+  assert.isTrue(Result.isSuccess(response), JSON.stringify(response));
+  return Result.getOrThrow(response);
+});
+
+const createRecoveryThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projectId = ProjectId.make(`${threadId}-project`);
+  yield* seedProject({
+    projectId,
+    title: `${threadId} project`,
+    workspaceRoot: `/tmp/${projectId}`,
+    defaultModelSelection: null,
+    createdAt: "2026-10-22T00:00:00.000Z",
+  });
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`${threadId}:create`),
+    createdBy: "user",
+    creationSource: "web",
+    threadId,
+    projectId,
+    title: threadId,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+  });
+});
+
+function recoveryMembership(shell: object): unknown {
+  return "recoveryGroup" in shell ? shell.recoveryGroup : undefined;
+}
+
+const readRecoveryMemberships = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { threads } = yield* orchestrator.getShellSnapshot({ threadIds });
+  const encode = Schema.encodeEffect(OrchestrationV2ThreadShellJson);
+  const shells = yield* Effect.forEach(threads, (shell) => encode(shell));
+  return Object.fromEntries(shells.map((shell) => [shell.id, recoveryMembership(shell)] as const));
+});
+
+const makeRecoveryRegistrationLayer = (sqlite: Parameters<typeof makeLayerTest>[0]) =>
+  Layer.merge(layerInboxPilotMcp, RuntimeLayer.layerEventInfrastructure).pipe(
+    Layer.provideMerge(makeLayerTest(sqlite)),
+  );
+
+// why: CLAIM(recovery-registration-durable) a later continuation must appear in live shells and after restart.
+// catches: M-801 drop the persistence effect for the late continuation while returning success.
+// reaches: when the original and review are paired across projects, then only those two shells have memberships.
+it.effect("persists recovery registration and the continuation across server restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recovery-registration-" });
+    const database = path.join(directory, "server.sqlite");
+    const runtime = () => makeRecoveryRegistrationLayer(SqlitePersistence.layerFromPath(database));
+    const originalThreadId = ThreadId.make("recovery-original");
+    const cyberThreadId = ThreadId.make("recovery-review");
+    const continuationThreadId = ThreadId.make("recovery-continuation");
+    const pair = { originalThreadId, cyberThreadId };
+    const full = { ...pair, continuationThreadId };
+    const threadIds = [originalThreadId, cyberThreadId, continuationThreadId];
+    const expectedPair = {
+      [originalThreadId]: { originalThreadId, role: "original" },
+      [cyberThreadId]: { originalThreadId, role: "cyber" },
+    };
+    const expectedContinuation = { originalThreadId, role: "continuation" };
+    const expectedFull = { ...expectedPair, [continuationThreadId]: expectedContinuation };
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* createRecoveryThread(originalThreadId);
+        yield* createRecoveryThread(cyberThreadId);
+
+        const paired = yield* callRecoveryRegistration(pair);
+        assert.isFalse(paired.isError === true, JSON.stringify(paired.content));
+        assert.deepEqual(yield* readRecoveryMemberships(threadIds), expectedPair);
+
+        yield* createRecoveryThread(continuationThreadId);
+        const afterSequence = yield* events.latestApplicationSequence;
+        const extended = yield* callRecoveryRegistration(full);
+        assert.isFalse(extended.isError === true, JSON.stringify(extended.content));
+        const throughSequence = yield* events.latestApplicationSequence;
+        const continuationShell = yield* orchestrator.getThreadShell(continuationThreadId);
+        const update = yield* events.readApplicationEvents({ afterSequence, throughSequence }).pipe(
+          Stream.filter(
+            (entry): entry is Extract<ApplicationStoredEvent, { readonly event: unknown }> =>
+              "event" in entry && entry.event.threadId === continuationThreadId,
+          ),
+          Stream.runHead,
+        );
+        assert.isTrue(Option.isSome(update), "registration publishes a continuation update");
+        const wire = yield* Schema.encodeEffect(OrchestrationV2ShellStreamItem)(
+          shellStreamItemFromThreadShell({
+            stored: Option.getOrThrow(update),
+            shell: continuationShell,
+          }),
+        );
+        assert.deepEqual(
+          wire.kind === "thread.updated" ? recoveryMembership(wire.thread) : undefined,
+          expectedContinuation,
+        );
+
+        const retried = yield* callRecoveryRegistration(full);
+        const retriedPair = yield* callRecoveryRegistration(pair);
+        assert.isFalse(retried.isError === true, JSON.stringify(retried.content));
+        assert.isFalse(retriedPair.isError === true, JSON.stringify(retriedPair.content));
+        assert.equal(yield* events.latestApplicationSequence, throughSequence);
+        assert.deepEqual(yield* readRecoveryMemberships(threadIds), expectedFull);
+      }).pipe(Effect.provide(runtime())),
+    );
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        assert.deepEqual(yield* readRecoveryMemberships(threadIds), expectedFull);
+      }).pipe(Effect.provide(runtime())),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+// why: CLAIM(recovery-registration-atomic) a conflicting final member cannot reassign an earlier thread.
+// catches: M-802 allow the same role under a different original.
+// reaches: when a continuation is claimed by another pair, then registration returns a semantic error.
+it.effect("rejects overlapping recovery groups without changing either group", () =>
+  Effect.gen(function* () {
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const originalThreadId = ThreadId.make("recovery-existing-original");
+    const cyberThreadId = ThreadId.make("recovery-existing-review");
+    const continuationThreadId = ThreadId.make("recovery-existing-continuation");
+    const otherOriginal = ThreadId.make("recovery-new-original");
+    const otherReview = ThreadId.make("recovery-new-review");
+    const threadIds = [
+      originalThreadId,
+      cyberThreadId,
+      continuationThreadId,
+      otherOriginal,
+      otherReview,
+    ];
+    yield* Effect.forEach(threadIds, createRecoveryThread);
+
+    const initial = yield* callRecoveryRegistration({
+      originalThreadId,
+      cyberThreadId,
+      continuationThreadId,
+    });
+    assert.isFalse(initial.isError === true, JSON.stringify(initial.content));
+    const expected = {
+      [originalThreadId]: { originalThreadId, role: "original" },
+      [cyberThreadId]: { originalThreadId, role: "cyber" },
+      [continuationThreadId]: { originalThreadId, role: "continuation" },
+      [otherOriginal]: undefined,
+      [otherReview]: undefined,
+    };
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), expected);
+    const before = yield* events.latestApplicationSequence;
+
+    const rejected = yield* callRecoveryRegistration({
+      originalThreadId: otherOriginal,
+      cyberThreadId: otherReview,
+      continuationThreadId,
+    });
+
+    assert.isTrue(rejected.isError);
+    const [content] = rejected.content;
+    const failure = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestratorMcpFailure),
+    )(content?.type === "text" ? content.text : undefined);
+    assert.equal(failure.code, "invalid_request");
+    assert.equal(yield* events.latestApplicationSequence, before);
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), expected);
+  }).pipe(Effect.provide(makeRecoveryRegistrationLayer(SqlitePersistence.layerMemory))),
+);
+
+// why: A provider can report a model downgrade after a stopped run was already registered.
+// catches: M-803 reject the later incident or replace it when the older registration is replayed.
+// reaches: the original shell first stores the stopped incident, then the late downgrade arrives.
+it.effect("keeps richer late recovery evidence when an older registration is retried", () =>
+  Effect.gen(function* () {
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const originalThreadId = ThreadId.make("recovery-evidence-original");
+    const cyberThreadId = ThreadId.make("recovery-evidence-review");
+    const threadIds = [originalThreadId, cyberThreadId];
+    yield* Effect.forEach(threadIds, createRecoveryThread);
+
+    const stopped = {
+      sourceRunId: RunId.make("recovery-evidence-run"),
+      scope: "request",
+      outcome: "stopped",
+      reason: "The provider stopped the request.",
+    } as const;
+    const downgraded = {
+      ...stopped,
+      scope: "session",
+      outcome: "model-downgraded",
+      evidenceTurnItemId: TurnItemId.make("recovery-provider-notice"),
+      modelBefore: modelSelection,
+      modelAfter: { ...modelSelection, model: "smaller-model" },
+      reason: "The provider changed the session model.",
+    } as const;
+    const pair = { originalThreadId, cyberThreadId };
+    const first = yield* callRecoveryRegistration({ ...pair, incident: stopped });
+    assert.deepEqual(first.structuredContent, { registered: true }, JSON.stringify(first.content));
+    assert.deepEqual((yield* readRecoveryMemberships(threadIds))[originalThreadId], {
+      originalThreadId,
+      role: "original",
+      incident: stopped,
+    });
+
+    const later = yield* callRecoveryRegistration({ ...pair, incident: downgraded });
+    assert.deepEqual(later.structuredContent, { registered: true }, JSON.stringify(later.content));
+    const afterDowngrade = yield* events.latestApplicationSequence;
+    const retried = yield* callRecoveryRegistration({ ...pair, incident: stopped });
+    assert.deepEqual(
+      retried.structuredContent,
+      { registered: true },
+      JSON.stringify(retried.content),
+    );
+    const anotherRun = yield* callRecoveryRegistration({
+      ...pair,
+      incident: { ...downgraded, sourceRunId: RunId.make("other-recovery-run") },
+    });
+    assert.isTrue(anotherRun.isError);
+    const [content] = anotherRun.content;
+    const failure = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestratorMcpFailure),
+    )(content?.type === "text" ? content.text : undefined);
+    assert.equal(failure.code, "invalid_request");
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), {
+      [originalThreadId]: { originalThreadId, role: "original", incident: downgraded },
+      [cyberThreadId]: { originalThreadId, role: "cyber" },
+    });
+    assert.equal(yield* events.latestApplicationSequence, afterDowngrade);
+  }).pipe(Effect.provide(makeRecoveryRegistrationLayer(SqlitePersistence.layerMemory))),
+);
+
+// why: A continuation that originates a later episode stays one row and carries its own incident.
+// catches: M-804 leave the already registered downstream shells under their old root after attachment.
+// reaches: register the downstream episode first, then join it by naming its source as the earlier continuation.
+it.effect("joins downstream-first recovery episodes into one flat collection", () =>
+  Effect.gen(function* () {
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const original = ThreadId.make("chain-original");
+    const originalRouter = ThreadId.make("chain-original-router");
+    const earlierContinuation = ThreadId.make("chain-earlier-continuation");
+    const followUpRouter = ThreadId.make("chain-follow-up-router");
+    const latestContinuation = ThreadId.make("chain-latest-continuation");
+    const threadIds = [
+      original,
+      originalRouter,
+      earlierContinuation,
+      followUpRouter,
+      latestContinuation,
+    ];
+    yield* Effect.forEach(threadIds, createRecoveryThread);
+
+    const incident = {
+      sourceRunId: RunId.make("chain-follow-up-source-run"),
+      scope: "session",
+      outcome: "stopped",
+      reason: "The provider stopped the follow-up.",
+    } as const;
+    const followUp = {
+      originalThreadId: earlierContinuation,
+      cyberThreadId: followUpRouter,
+      continuationThreadId: latestContinuation,
+      incident,
+    };
+    const downstream = yield* callRecoveryRegistration(followUp);
+    assert.deepEqual(
+      downstream.structuredContent,
+      { registered: true },
+      JSON.stringify(downstream.content),
+    );
+    assert.deepEqual((yield* readRecoveryMemberships([earlierContinuation]))[earlierContinuation], {
+      originalThreadId: earlierContinuation,
+      role: "original",
+      incident,
+    });
+
+    const afterSequence = yield* events.latestApplicationSequence;
+    const upstream = yield* callRecoveryRegistration({
+      originalThreadId: original,
+      cyberThreadId: originalRouter,
+      continuationThreadId: earlierContinuation,
+    });
+    assert.deepEqual(
+      upstream.structuredContent,
+      { registered: true },
+      JSON.stringify(upstream.content),
+    );
+    const throughSequence = yield* events.latestApplicationSequence;
+
+    const rootEpisode = {
+      rootThreadId: original,
+      episodeDepth: 0,
+      latestContinuationThreadId: latestContinuation,
+    };
+    const followUpEpisode = { ...rootEpisode, episodeDepth: 1 };
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), {
+      [original]: { originalThreadId: original, role: "original", chain: rootEpisode },
+      [originalRouter]: { originalThreadId: original, role: "cyber", chain: rootEpisode },
+      [earlierContinuation]: {
+        originalThreadId: original,
+        role: "continuation",
+        incident,
+        chain: followUpEpisode,
+      },
+      [followUpRouter]: {
+        originalThreadId: earlierContinuation,
+        role: "cyber",
+        chain: followUpEpisode,
+      },
+      [latestContinuation]: {
+        originalThreadId: earlierContinuation,
+        role: "continuation",
+        chain: followUpEpisode,
+      },
+    });
+
+    const downstreamThreadIds = new Set([followUpRouter, latestContinuation]);
+    const downstreamUpdates = yield* events
+      .readApplicationEvents({ afterSequence, throughSequence })
+      .pipe(
+        Stream.filter(
+          (entry): entry is Extract<ApplicationStoredEvent, { readonly event: unknown }> =>
+            "event" in entry && downstreamThreadIds.has(entry.event.threadId),
+        ),
+        Stream.runCollect,
+      );
+    assert.deepEqual(
+      new Set(downstreamUpdates.map(({ event }) => event.threadId)),
+      downstreamThreadIds,
+    );
+    assert.equal(
+      new Set(downstreamUpdates.map(({ sequence }) => sequence)).size,
+      downstreamUpdates.length,
+    );
+
+    const retried = yield* callRecoveryRegistration(followUp);
+    assert.deepEqual(
+      retried.structuredContent,
+      { registered: true },
+      JSON.stringify(retried.content),
+    );
+    assert.equal(yield* events.latestApplicationSequence, throughSequence);
+  }).pipe(Effect.provide(makeRecoveryRegistrationLayer(SqlitePersistence.layerMemory))),
+);
+
+// why: A transitive cycle leaves the existing chain and the proposed third episode untouched.
+// catches: M-805 omit the reachability check that rejects a continuation back to an upstream source.
+// reaches: join two episodes with a late continuation before attempting to close their cycle.
+it.effect("rejects a recovery episode that would close a transitive cycle", () =>
+  Effect.gen(function* () {
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const original = ThreadId.make("cycle-original");
+    const originalRouter = ThreadId.make("cycle-original-router");
+    const middle = ThreadId.make("cycle-middle");
+    const middleRouter = ThreadId.make("cycle-middle-router");
+    const last = ThreadId.make("cycle-last");
+    const newRouter = ThreadId.make("cycle-new-router");
+    const threadIds = [original, originalRouter, middle, middleRouter, last, newRouter];
+    yield* Effect.forEach(threadIds, createRecoveryThread);
+
+    const firstPair = { originalThreadId: original, cyberThreadId: originalRouter };
+    const pair = yield* callRecoveryRegistration(firstPair);
+    assert.deepEqual(pair.structuredContent, { registered: true }, JSON.stringify(pair.content));
+    const second = yield* callRecoveryRegistration({
+      originalThreadId: middle,
+      cyberThreadId: middleRouter,
+      continuationThreadId: last,
+    });
+    assert.deepEqual(
+      second.structuredContent,
+      { registered: true },
+      JSON.stringify(second.content),
+    );
+    const linked = yield* callRecoveryRegistration({ ...firstPair, continuationThreadId: middle });
+    assert.deepEqual(
+      linked.structuredContent,
+      { registered: true },
+      JSON.stringify(linked.content),
+    );
+
+    const beforeSequence = yield* events.latestApplicationSequence;
+    const before = yield* readRecoveryMemberships(threadIds);
+    assert.deepEqual(before[last], {
+      originalThreadId: middle,
+      role: "continuation",
+      chain: { rootThreadId: original, episodeDepth: 1, latestContinuationThreadId: last },
+    });
+    const rejected = yield* callRecoveryRegistration({
+      originalThreadId: last,
+      cyberThreadId: newRouter,
+      continuationThreadId: original,
+    });
+    assert.isTrue(rejected.isError);
+    const [content] = rejected.content;
+    const failure = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestratorMcpFailure),
+    )(content?.type === "text" ? content.text : undefined);
+    assert.equal(failure.code, "invalid_request");
+    assert.equal(yield* events.latestApplicationSequence, beforeSequence);
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), before);
+  }).pipe(Effect.provide(makeRecoveryRegistrationLayer(SqlitePersistence.layerMemory))),
+);
+
+// why: CLAIM(recovery-distinct-roles) one thread cannot occupy two roles even in an otherwise valid request.
+// catches: M-806 deduplicate repeated member IDs and persist the original under the last role.
+// reaches: when both requested threads exist and the original is reused as continuation, then the write is refused without a shell change.
+it.effect("rejects one thread occupying two recovery roles before any member is written", () =>
+  Effect.gen(function* () {
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const originalThreadId = ThreadId.make("recovery-duplicate-original");
+    const cyberThreadId = ThreadId.make("recovery-duplicate-review");
+    const pair = { originalThreadId, cyberThreadId };
+    const threadIds = [originalThreadId, cyberThreadId];
+    yield* Effect.forEach(threadIds, createRecoveryThread);
+    const before = yield* events.latestApplicationSequence;
+
+    const rejected = yield* callRecoveryRegistration({
+      ...pair,
+      continuationThreadId: originalThreadId,
+    });
+    assert.isTrue(rejected.isError);
+    const [content] = rejected.content;
+    const failure = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestratorMcpFailure),
+    )(content?.type === "text" ? content.text : undefined);
+    assert.equal(failure.code, "invalid_request");
+    assert.equal(yield* events.latestApplicationSequence, before);
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), {
+      [originalThreadId]: undefined,
+      [cyberThreadId]: undefined,
+    });
+
+    const registered = yield* callRecoveryRegistration(pair);
+    assert.isFalse(registered.isError === true, JSON.stringify(registered.content));
+    assert.deepEqual(yield* readRecoveryMemberships(threadIds), {
+      [originalThreadId]: { originalThreadId, role: "original" },
+      [cyberThreadId]: { originalThreadId, role: "cyber" },
+    });
+  }).pipe(Effect.provide(makeRecoveryRegistrationLayer(SqlitePersistence.layerMemory))),
 );

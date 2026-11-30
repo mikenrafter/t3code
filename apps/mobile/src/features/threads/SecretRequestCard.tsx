@@ -19,13 +19,14 @@ import {
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type OrchestrationV2PendingQuestion,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { View, type ColorValue } from "react-native";
+import { Pressable, View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -37,6 +38,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { QuestionUrgencyBadge } from "./QuestionUrgencyBadge";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -46,20 +48,45 @@ export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly iconColor: ColorValue;
+  readonly inboxQuestion?: OrchestrationV2PendingQuestion | undefined;
 }) {
+  const gt = useGT();
   const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
   const { item, visibility } = props.projectedItem;
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
-    return (
+    const form = (
       <PendingSecretRequestForm
         environmentId={props.environmentId}
         item={item}
         iconColor={props.iconColor}
       />
     );
+    if (!props.inboxQuestion) return form;
+    return (
+      <View className="my-3 gap-2">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          className="flex-row items-start gap-2 rounded-2xl border border-border bg-card px-3 py-3"
+          onPress={() => setExpanded((previous) => !previous)}
+        >
+          <SymbolView name={LOCK_SYMBOL} size={17} tintColor={props.iconColor} type="monochrome" />
+          <View className="min-w-0 flex-1 gap-1">
+            <Text className="font-sans text-xs text-foreground-muted">
+              {gt("Authorization request")}
+            </Text>
+            <Text className="font-sans text-sm font-bold text-foreground">{item.label}</Text>
+          </View>
+          <QuestionUrgencyBadge question={props.inboxQuestion} />
+        </Pressable>
+        {expanded ? form : null}
+      </View>
+    );
   }
+
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL

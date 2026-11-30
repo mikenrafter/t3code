@@ -51,6 +51,8 @@ import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestSha
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { ThreadPendingQuestions, type OffscreenThreadQuestion } from "./ThreadPendingQuestions";
+import { inboxQuestionTarget, type MobileInboxQuestion } from "../home/questionInbox";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
   WorktreePreparingHeader,
@@ -262,6 +264,7 @@ import {
   type ThreadFeedLatestRun,
   messageFoldRunId,
 } from "../../lib/threadActivity";
+import { threadQuestionMatches, type ThreadQuestionTarget } from "./threadMessageJump";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {
@@ -389,6 +392,8 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly workQueue?: OrchestrationV2WorkQueue | undefined;
+  readonly pendingQuestions?: readonly MobileInboxQuestion[] | undefined;
+  readonly onJumpToQuestion?: ((question: MobileInboxQuestion) => void) | undefined;
   readonly canOpenQuestion?: ((requestId: RuntimeRequestId) => boolean) | undefined;
   readonly onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -416,6 +421,7 @@ export interface ThreadFeedProps {
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
+  readonly jumpToQuestion?: ThreadQuestionTarget | null;
   readonly onJumpedToMessage?: () => void;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
@@ -2022,6 +2028,7 @@ function renderFeedEntry(
     | "dispatchingMessageId"
     | "onEditPendingMessage"
     | "canOpenQuestion"
+    | "pendingQuestions"
     | "onOpenQuestion"
     | "threadId"
     | "workspaceRoot"
@@ -2261,16 +2268,21 @@ function renderFeedEntry(
   if (entry.type === "activity-group" && entry.activities.length === 1) {
     const projected = entry.activities[0]?.projectedItem;
     const item = projected?.item;
-    if (item?.type === "user_input_request" && isAsyncQuestionRequestId(item.requestId)) {
+    if (item?.type === "user_input_request" && (item.status === "waiting" || isAsyncQuestionRequestId(item.requestId))) {
       return (
-        <AsyncQuestionCard
-          item={item}
-          onAnswer={
-            projected?.visibility === "local" && props.canOpenQuestion?.(item.requestId)
-              ? props.onOpenQuestion
-              : undefined
-          }
-        />
+        <View className="my-3">
+          <AsyncQuestionCard
+            item={item}
+            inboxQuestion={props.pendingQuestions?.find(
+              (question) => !question.secret && question.requestId === item.requestId,
+            )}
+            onAnswer={
+              projected?.visibility === "local" && props.canOpenQuestion?.(item.requestId)
+                ? props.onOpenQuestion
+                : undefined
+            }
+          />
+        </View>
       );
     }
   }
@@ -2281,6 +2293,9 @@ function renderFeedEntry(
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}
+        inboxQuestion={props.pendingQuestions?.find(
+          (question) => question.secret && question.turnItemId === entry.activities[0]?.projectedItem.item.id,
+        )}
       />
     );
   }
@@ -3833,6 +3848,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const openSetupDetails = () => setSetupDetailsThreadId(props.threadId);
   const listAppearanceData = {
     gt,
+    questionInboxEnabled: props.pendingQuestions !== undefined,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -3876,7 +3892,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (
       settling &&
       ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
+      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId || props.jumpToQuestion)
     ) {
       setLandedListKey(feedThreadKey);
     }
@@ -3921,7 +3937,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
-  const { jumpToMessageId } = props;
+  const { jumpToMessageId, jumpToQuestion } = props;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
@@ -3969,15 +3985,64 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
+  const questionPositions = useMemo(
+    () => (props.pendingQuestions ?? []).map((question) => {
+      const target = inboxQuestionTarget(question);
+      return { question, index: groupedFeed.findIndex((entry) => threadQuestionMatches(entry, target)) };
+    }),
+    [groupedFeed, props.pendingQuestions],
+  );
+  const [questionVisibility, setQuestionVisibility] = useState<{
+    readonly threadKey: string;
+    readonly visible: ReadonlySet<RuntimeRequestId>;
+    readonly above: ReadonlySet<RuntimeRequestId>;
+  }>();
+  const onQuestionVisibilityChanged = ({
+    start,
+    viewableItems,
+  }: {
+    readonly start: number;
+    readonly viewableItems: readonly { readonly index: number; readonly isViewable: boolean }[];
+  }) => {
+    if (questionPositions.length === 0) return;
+    const visibleIndices = new Set(viewableItems.filter((item) => item.isViewable).map((item) => item.index));
+    const visible = new Set<RuntimeRequestId>();
+    const above = new Set<RuntimeRequestId>();
+    for (const { question, index } of questionPositions) {
+      if (visibleIndices.has(index)) visible.add(question.requestId);
+      else if (index < start) above.add(question.requestId);
+    }
+    setQuestionVisibility((previous) =>
+      previous?.threadKey === feedThreadKey &&
+      previous.visible.size === visible.size &&
+      previous.above.size === above.size &&
+      [...visible].every((id) => previous.visible.has(id)) &&
+      [...above].every((id) => previous.above.has(id))
+        ? previous
+        : { threadKey: feedThreadKey, visible, above },
+    );
+  };
+  const visibility = questionVisibility?.threadKey === feedThreadKey ? questionVisibility : undefined;
+  const offscreenQuestions = questionPositions.flatMap(({ question, index }): OffscreenThreadQuestion[] =>
+    visibility?.visible.has(question.requestId)
+      ? []
+      : [{
+          question,
+          side: index < 0 || visibility?.above.has(question.requestId) ? "above" : "below",
+        }],
+  );
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
     const bottom = contentInsetEndAdjustment.get();
     if (list && bottom > 0) list.reportContentInset({ bottom });
   };
-  const jumpIndex = jumpReady
-    ? presentedFeed.findIndex((entry) => entry.type === "message" && entry.id === jumpToMessageId)
-    : null;
+  const jumpIndex =
+    loadedListKey === feedThreadKey && jumpToQuestion != null
+      ? presentedFeed.findIndex((entry) => threadQuestionMatches(entry, jumpToQuestion))
+      : jumpReady
+        ? presentedFeed.findIndex((entry) => entry.type === "message" && entry.id === jumpToMessageId)
+        : null;
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
     if (!list) return;
@@ -3994,9 +4059,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // A jump can unfold a run; keep end maintenance off until its position settles.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list to the jump target after the commit that rendered its row
   useEffect(() => {
-    if (jumpIndex !== null) return landJump(jumpIndex);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToMessageId, jumpIndex]);
+    if (jumpIndex !== null && (jumpIndex >= 0 || jumpToQuestion == null)) return landJump(jumpIndex);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A different target can occupy the same row index.
+  }, [jumpToMessageId, jumpToQuestion, jumpIndex]);
 
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -4322,6 +4387,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
             canOpenQuestion: props.canOpenQuestion,
+            pendingQuestions: props.pendingQuestions,
             onOpenQuestion: props.onOpenQuestion,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
@@ -4420,13 +4486,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             keyboardOffset={props.keyboardOffset}
             {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
             freeze={props.freeze}
-            maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
+            maintainScrollAtEnd={jumpReady || jumpToQuestion != null ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
             data={groupedFeed}
             extraData={listAppearanceData}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
+            {...(props.pendingQuestions === undefined
+              ? {}
+              : { onViewableItemsChanged: onQuestionVisibilityChanged })}
             keyExtractor={(entry) => entry.id}
             getItemType={(entry) => {
               // Same container as the live fold that replaces it.
@@ -4538,6 +4607,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               topInset={topContentInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}
+            />
+          </View>
+        ) : null}
+        {!settling && questionPositions.length > 0 && props.onJumpToQuestion ? (
+          <View
+            className="absolute"
+            pointerEvents="box-none"
+            style={{
+              top: anchorTopInset + 6,
+              left: contentHorizontalPadding + contentLeftInset,
+              right: contentHorizontalPadding + contentRightInset,
+            }}
+          >
+            <ThreadPendingQuestions
+              key={feedThreadKey}
+              questions={offscreenQuestions}
+              onJump={props.onJumpToQuestion}
             />
           </View>
         ) : null}

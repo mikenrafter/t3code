@@ -71,7 +71,10 @@ import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  QUESTION_INBOX_TOOL_ERROR,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -401,6 +404,7 @@ interface ThreadState {
   mcp:
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
+  t3McpAvailable: boolean;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
@@ -869,6 +873,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
+  const questionInboxEnabled = host.settings.get.pipe(
+    Effect.map((settings) => settings.questionInboxEnabled),
+    Effect.orElseSucceed(() => false),
+  );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -997,6 +1005,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       strandedSteers: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
+      t3McpAvailable: false,
       userMcp: [],
       instructions: undefined,
     });
@@ -2836,6 +2845,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const target = requestTurn(form.sessionID);
       if (target === undefined) return;
       const { state } = target;
+      if ([...pending.values()].some((entry) => entry.native.id === form.id)) return;
+      if (
+        form.metadata?.["kind"] === "question" &&
+        rootOf(state).t3McpAvailable &&
+        (yield* questionInboxEnabled)
+      ) {
+        const cancelled = yield* deliver(
+          client.session.form
+            .cancel({
+              sessionID: form.sessionID,
+              formID: form.id,
+              message: QUESTION_INBOX_TOOL_ERROR,
+            })
+            .pipe(Effect.catchTags(formGone)),
+        );
+        if (!cancelled) {
+          yield* abandonRequest(threads.get(form.sessionID) ?? state, "form cancel failed");
+        }
+        return;
+      }
       const mapped = formQuestions(form);
       if ("questions" in mapped) {
         return yield* showRequest(
@@ -4693,10 +4722,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
       }
+      state.t3McpAvailable = mcpAvailable;
       yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
       const instructions = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
+          questionInboxEnabled: mcpAvailable && (yield* questionInboxEnabled),
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,

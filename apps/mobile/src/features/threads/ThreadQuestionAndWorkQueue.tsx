@@ -1,5 +1,7 @@
 import { getQuestionAnswerPreview } from "@t3tools/client-runtime/work-log/user-input";
+import { isAsyncQuestionRequestId } from "@t3tools/contracts";
 import type {
+  OrchestrationV2PendingQuestion,
   OrchestrationV2TurnItem,
   OrchestrationV2WorkQueue,
   RuntimeRequestId,
@@ -10,15 +12,41 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import { QuestionUrgencyBadge } from "./QuestionUrgencyBadge";
 
 export function AsyncQuestionCard(props: {
   readonly item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+  readonly inboxQuestion?: OrchestrationV2PendingQuestion | undefined;
   readonly onAnswer?: ((requestId: RuntimeRequestId) => void) | undefined;
 }) {
   const gt = useGT();
   const { item } = props;
   const waiting = item.status === "waiting" || item.status === "pending";
   const answer = item.questionAnswer ? getQuestionAnswerPreview(item.questionAnswer) : null;
+  if (waiting && props.inboxQuestion && props.onAnswer) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        className="gap-2 rounded-2xl border border-border bg-card px-3 py-3"
+        onPress={() => props.onAnswer?.(item.requestId)}
+      >
+        <View className="flex-row items-center justify-between gap-2">
+          <QuestionUrgencyBadge question={props.inboxQuestion} />
+          <SymbolView name="chevron.right" size={13} tintColorClassName="accent-foreground" />
+        </View>
+        {item.questions.map((question) => (
+          <View key={question.id} className="gap-1">
+            <Text className="font-sans text-sm font-medium text-foreground">{question.question}</Text>
+            {question.default !== undefined ? (
+              <Text className="font-sans text-xs text-foreground-muted">
+                {gt("Default: {answer}", { answer: question.default })}
+              </Text>
+            ) : null}
+          </View>
+        ))}
+      </Pressable>
+    );
+  }
   return (
     <View
       className={
@@ -37,7 +65,7 @@ export function AsyncQuestionCard(props: {
         >
           {waiting ? gt("Waiting on you") : item.questionAnswer ? gt("Answered") : gt("Closed")}
         </Text>
-        {waiting ? (
+        {waiting && (item.responseMode === "message" || isAsyncQuestionRequestId(item.requestId)) ? (
           <Text className="text-xs text-foreground-muted">{gt("Agent continues")}</Text>
         ) : null}
       </View>

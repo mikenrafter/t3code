@@ -94,16 +94,41 @@ vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../settings/appearance/useScaledTextRole", () => ({
   useScaledTextRole: () => ({ fontSize: 11, lineHeight: 14 }),
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("../../components/ui/useBarInset", () => ({ useSheetContentBottomInset: () => 48 }));
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
 }));
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../state/session", () => ({
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+  useEnvironmentsWithScope: (entries: ReadonlyArray<{ environmentId: EnvironmentId }>) =>
+    new Set(entries.map(({ environmentId }) => environmentId)),
+}));
+vi.mock("../../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({ "--color-card": "#181c23" }),
+}));
+vi.mock("../../state/threads", () => ({ threadEnvironment: { dismissUserInput: "dismiss" } }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand:
+    (command: string) =>
+    ({
+      environmentId,
+      input,
+    }: {
+      environmentId: EnvironmentId;
+      input: { threadId: ThreadId; requestId: RuntimeRequestId };
+    }) => {
+      if (command !== "dismiss") throw new Error(`Unexpected command: ${command}`);
+      dismissedTarget(environmentId, input.threadId, input.requestId);
+      return dismiss();
+    },
+}));
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh } }));
 vi.mock("../../state/shell", () => ({ environmentShell: { stateAtom: (id: string) => id } }));
 vi.mock("../../state/use-thread-detail", () => ({ useThreadVisibleTurnItems: () => [] }));

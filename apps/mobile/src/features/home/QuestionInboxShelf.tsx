@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type OrchestrationV2PendingQuestion,
+  type RuntimeRequestId,
 } from "@t3tools/contracts";
 import {
   squashAtomCommandFailure,
@@ -12,7 +13,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -22,30 +23,75 @@ import {
   View,
 } from "react-native";
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
+import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { cn } from "../../lib/cn";
+import * as Dialog from "../../components/ui/Dialog";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
-import { useEnvironmentScope } from "../../state/session";
+import { useStableCallback } from "../../lib/useStableCallback";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { PendingUserInputCard } from "../threads/PendingUserInputCard";
 import { useThreadVisibleTurnItems } from "../../state/use-thread-detail";
-import { answerInboxQuestion, questionContextLine } from "./questionInbox";
+import { answerInboxQuestion, questionContextLine, type MobileInboxQuestion } from "./questionInbox";
+import { QuestionUrgencyBadge } from "../threads/QuestionUrgencyBadge";
+import { ThreadSwipeable } from "./thread-swipe-actions";
 
 interface ShelfEntry {
   readonly thread: EnvironmentThreadShell;
-  readonly question: OrchestrationV2PendingQuestion;
+  readonly question: MobileInboxQuestion;
+  readonly openInThread?: boolean;
 }
 
 function questionKey({ question }: ShelfEntry): string {
   return JSON.stringify([question.environmentId, question.threadId, question.requestId]);
+}
+
+function hasStatedDefaults(question: OrchestrationV2PendingQuestion): boolean {
+  return (
+    question.kind === "async" &&
+    question.questions.length > 0 &&
+    question.questions.every((field) => Boolean(field.default?.trim()))
+  );
+}
+
+function responseOutcome(
+  requestId: RuntimeRequestId,
+  result: AtomCommandResult<unknown, unknown> | undefined,
+) {
+  if (result?._tag === "Success") return "answered";
+  if (result?._tag === "Failure") {
+    const error = squashAtomCommandFailure(result);
+    const request = `Runtime request ${requestId}`;
+    if (
+      error instanceof Error &&
+      [
+        `${request} was already answered.`,
+        `${request} is resolved.`,
+        `${request} is cancelled.`,
+        `${request} is expired.`,
+        `${request} was not found.`,
+        "This question has already been answered.",
+      ].some((message) => error.message.endsWith(message))
+    ) {
+      return "already-answered";
+    }
+  }
+  return "failed";
 }
 
 export function AnswerSheet(props: {
@@ -83,32 +129,11 @@ export function AnswerSheet(props: {
     AuthOrchestrationOperateScope,
   );
   const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const sheetBottomInset = useSheetContentBottomInset();
   const maxHeight = useDerivedValue(() => height * 0.62);
   const cardProgress = useSharedValue(1);
   const cardCoverage = useSharedValue(0);
   const resolved = status === "already-answered" || !props.isOpenRequest;
-  const responseOutcome = (result: AtomCommandResult<unknown, unknown> | undefined) => {
-    if (result?._tag === "Success") return "answered";
-    if (result?._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      const request = `Runtime request ${question.requestId}`;
-      if (
-        error instanceof Error &&
-        [
-          `${request} was already answered.`,
-          `${request} is resolved.`,
-          `${request} is cancelled.`,
-          `${request} is expired.`,
-          `${request} was not found.`,
-          "This question has already been answered.",
-        ].some((message) => error.message.endsWith(message))
-      ) {
-        return "already-answered";
-      }
-    }
-    return "failed";
-  };
   const refreshQuestions = async (environmentId: typeof question.environmentId) => {
     appAtomRegistry.refresh(environmentShell.stateAtom(environmentId));
     props.onStale();
@@ -119,14 +144,15 @@ export function AnswerSheet(props: {
     const outcome = await answerInboxQuestion(
       question,
       answers,
-      async (target) => responseOutcome(await actions.onSubmitUserInput(target)),
+      async (target) =>
+        responseOutcome(question.requestId, await actions.onSubmitUserInput(target)),
       refreshQuestions,
     );
     if (outcome === "answered") props.onAnswered();
     else setStatus(outcome);
   };
   const dismiss = async () => {
-    const outcome = responseOutcome(await actions.onDismissUserInput());
+    const outcome = responseOutcome(question.requestId, await actions.onDismissUserInput());
     if (outcome === "answered") {
       props.onAnswered();
     } else if (outcome === "already-answered") {
@@ -150,7 +176,7 @@ export function AnswerSheet(props: {
         />
         <View
           className="gap-3 rounded-t-3xl bg-card px-4 pt-4"
-          style={{ paddingBottom: insets.bottom + 12 }}
+          style={{ paddingBottom: sheetBottomInset + 20 }}
         >
           <View className="h-1 w-8 self-center rounded-full bg-border" />
           <View className="flex-row items-center justify-between gap-2">
@@ -218,12 +244,29 @@ export function QuestionInboxShelf(props: {
   readonly entries: ReadonlyArray<ShelfEntry>;
   readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
   readonly now: string;
+  readonly onSwipeableWillOpen?: ((methods: SwipeableMethods) => void) | undefined;
+  readonly onSwipeableClose?: ((methods: SwipeableMethods) => void) | undefined;
   readonly environmentLabel: (thread: EnvironmentThreadShell) => string;
-  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThread: (
+    thread: EnvironmentThreadShell,
+    question: MobileInboxQuestion,
+  ) => void;
 }) {
   const gt = useGT();
   const [selected, setSelected] = useState<ShelfEntry | null>(null);
   const [answeredKeys, setAnsweredKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const acceptingKeys = useRef(new Set<string>());
+  const { width } = useWindowDimensions();
+  const [shelfWidth, setShelfWidth] = useState<number>();
+  const cardColor = useUniwindTheme()["--color-card"];
+  const environments = useMemo(() => props.entries.map(({ question }) => question), [props.entries]);
+  const permittedEnvironments = useEnvironmentsWithScope(
+    environments,
+    AuthOrchestrationOperateScope,
+  );
+  const dismissQuestion = useAtomCommand(threadEnvironment.dismissUserInput, {
+    reportFailure: false,
+  });
   const entries = props.entries.filter((entry) => !answeredKeys.has(questionKey(entry)));
   const currentEntry = selected
     ? props.entries.find((entry) => questionKey(entry) === questionKey(selected))
@@ -231,11 +274,60 @@ export function QuestionInboxShelf(props: {
   const close = () => setSelected(null);
   const hide = (entry: ShelfEntry) =>
     setAnsweredKeys((previous) => new Set([...previous, questionKey(entry)]));
+  const acceptDefault = useStableCallback(async (key: string) => {
+    const entry = entries.find((candidate) => questionKey(candidate) === key);
+    if (!entry || acceptingKeys.current.has(key) || selected) return;
+    const { question } = entry;
+    if (
+      entry.openInThread ||
+      !hasStatedDefaults(question) ||
+      !readEnvironmentScope(question.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
+
+    acceptingKeys.current.add(key);
+    const { environmentId, threadId, requestId } = question;
+    let settled = false;
+    try {
+      const outcome = responseOutcome(
+        requestId,
+        await dismissQuestion({ environmentId, input: { threadId, requestId } }),
+      );
+      if (outcome === "failed") {
+        Dialog.alert(gt("Could not accept the default."), gt("Try again."));
+        return;
+      }
+      settled = true;
+      hide(entry);
+      if (outcome === "already-answered") {
+        appAtomRegistry.refresh(environmentShell.stateAtom(environmentId));
+      }
+    } finally {
+      if (!settled) acceptingKeys.current.delete(key);
+    }
+  });
+  const openThread = useStableCallback((key: string) => {
+    const entry = entries.find((candidate) => questionKey(candidate) === key);
+    if (entry && !acceptingKeys.current.has(key)) props.onOpenThread(entry.thread, entry.question);
+  });
+  const openAnswerSheet = useStableCallback((key: string) => {
+    const entry = entries.find((candidate) => questionKey(candidate) === key);
+    if (!entry || acceptingKeys.current.has(key)) return;
+    if (entry.openInThread) props.onOpenThread(entry.thread, entry.question);
+    else setSelected(entry);
+  });
+  const acceptLabel = gt("Accept default");
+  const jumpLabel = gt("Jump to thread");
+  const releaseLabel = gt("Release to accept default");
 
   return (
     <>
       {entries.length > 0 ? (
-        <View className="gap-1 px-2 pb-3">
+        <View
+          className="gap-1 px-2 pb-3"
+          onLayout={({ nativeEvent: { layout } }) => setShelfWidth(layout.width)}
+        >
           <Text className="px-3 pt-1 font-sans text-sm font-bold text-foreground">
             {gt("Needs you ({count})", { count: String(entries.length) })}
           </Text>
@@ -244,82 +336,100 @@ export function QuestionInboxShelf(props: {
             const project = props.projectByKey.get(
               scopedProjectKey(thread.environmentId, thread.projectId),
             );
-            const urgency =
-              question.kind === "blocking" ? "blocking" : (question.urgency ?? "waiting");
-            const badge = (
-              {
-                blocking: {
-                  icon: "exclamationmark.circle",
-                  tint: "accent-danger-foreground",
-                  tone: "text-danger-foreground",
-                  label: gt("Blocking"),
-                },
-                waiting: {
-                  icon: "clock",
-                  tint: "accent-warning-foreground",
-                  tone: "text-warning-foreground",
-                  label: gt("Waiting"),
-                },
-                default: {
-                  icon: "arrow.right.circle",
-                  tint: "accent-adaptive-emerald-700-300",
-                  tone: "text-adaptive-emerald-700-300",
-                  label: gt("Default", {
-                    $context: "question urgency, work can proceed with a fallback",
-                  }),
-                },
-              } as const
-            )[urgency];
             const more = question.questions.length - 1;
+            const key = questionKey(entry);
+            const canAccept =
+              !entry.openInThread &&
+              hasStatedDefaults(question) &&
+              permittedEnvironments.has(question.environmentId);
+            const jumpAction = {
+              accessibilityLabel: jumpLabel,
+              icon: "arrow.up.right",
+              label: jumpLabel,
+              labelLines: 2,
+              onPress: () => openThread(key),
+            } as const;
             return (
-              <Pressable
-                key={questionKey(entry)}
-                accessibilityRole="button"
-                className="flex-row items-start gap-2 rounded-[20px] bg-card px-3 py-2.5"
-                onPress={() => setSelected(entry)}
-                onLongPress={() => props.onOpenThread(thread)}
+              <ThreadSwipeable
+                key={key}
+                threadKey={key}
+                threadTitle={question.threadTitle}
+                backgroundColor={cardColor}
+                containerStyle={{ borderRadius: 20, overflow: "hidden" }}
+                fullSwipeWidth={(shelfWidth ?? width) - 16}
+                fullSwipeAction={canAccept ? "primary" : "none"}
+                primaryAction={
+                  canAccept
+                    ? {
+                        accessibilityLabel: acceptLabel,
+                        icon: "checkmark",
+                        label: acceptLabel,
+                        labelLines: 2,
+                        fullSwipeLabel: releaseLabel,
+                        onPress: () => void acceptDefault(key),
+                      }
+                    : jumpAction
+                }
+                secondaryAction={canAccept ? jumpAction : null}
+                {...(props.onSwipeableWillOpen
+                  ? { onSwipeableWillOpen: props.onSwipeableWillOpen }
+                  : {})}
+                {...(props.onSwipeableClose ? { onSwipeableClose: props.onSwipeableClose } : {})}
               >
-                {project ? (
-                  <ProjectFavicon
-                    environmentId={thread.environmentId}
-                    faviconPath={project.faviconPath}
-                    projectIcon={project.projectIcon}
-                    size={20}
-                    projectTitle={project.title}
-                    workspaceRoot={project.workspaceRoot}
-                  />
-                ) : null}
-                <View className="min-w-0 flex-1 gap-1">
-                  <Text
-                    numberOfLines={2}
-                    className="font-sans text-base font-medium text-foreground"
+                {() => (
+                  <Pressable
+                    accessibilityRole="button"
+                    className="flex-row items-start gap-2 rounded-[20px] bg-card px-3 py-2.5"
+                    onPress={() => openAnswerSheet(key)}
+                    onLongPress={() => openThread(key)}
                   >
-                    {question.questions[0]?.question}
-                  </Text>
-                  {more > 0 ? (
-                    <Text className="font-sans text-xs text-foreground-muted">
-                      {gt("+{count} more", { count: String(more) })}
-                    </Text>
-                  ) : null}
-                  <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
-                    {question.threadTitle} · {props.environmentLabel(thread)}
-                  </Text>
-                </View>
-                <View className="items-end gap-1">
-                  <View className="flex-row items-center gap-1">
-                    <SymbolView
-                      name={badge.icon}
-                      size={13}
-                      tintColorClassName={badge.tint}
-                      type="monochrome"
-                    />
-                    <Text className={cn("text-xs font-t3-bold", badge.tone)}>{badge.label}</Text>
-                  </View>
-                  <Text className="font-sans text-xs text-foreground-muted">
-                    {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
-                  </Text>
-                </View>
-              </Pressable>
+                    {entry.openInThread ? (
+                      <SymbolView
+                        name={{ ios: "lock", android: "lock" }}
+                        size={20}
+                        tintColorClassName="accent-foreground"
+                        type="monochrome"
+                      />
+                    ) : project ? (
+                      <ProjectFavicon
+                        environmentId={thread.environmentId}
+                        faviconPath={project.faviconPath}
+                        projectIcon={project.projectIcon}
+                        size={20}
+                        projectTitle={project.title}
+                        workspaceRoot={project.workspaceRoot}
+                      />
+                    ) : null}
+                    <View className="min-w-0 flex-1 gap-1">
+                      {entry.openInThread ? (
+                        <Text className="font-sans text-xs text-foreground-muted">
+                          {gt("Authorization request")}
+                        </Text>
+                      ) : null}
+                      <Text
+                        numberOfLines={2}
+                        className="font-sans text-base font-medium text-foreground"
+                      >
+                        {question.questions[0]?.question}
+                      </Text>
+                      {more > 0 ? (
+                        <Text className="font-sans text-xs text-foreground-muted">
+                          {gt("+{count} more", { count: String(more) })}
+                        </Text>
+                      ) : null}
+                      <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
+                        {question.threadTitle} · {props.environmentLabel(thread)}
+                      </Text>
+                    </View>
+                    <View className="items-end gap-1">
+                      <QuestionUrgencyBadge question={question} />
+                      <Text className="font-sans text-xs text-foreground-muted">
+                        {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
+                      </Text>
+                    </View>
+                  </Pressable>
+                )}
+              </ThreadSwipeable>
             );
           })}
         </View>
@@ -340,7 +450,8 @@ export function QuestionInboxShelf(props: {
           onStale={() => hide(selected)}
           onOpenThread={() => {
             close();
-            props.onOpenThread(selected.thread);
+            const entry = currentEntry ?? selected;
+            props.onOpenThread(entry.thread, entry.question);
           }}
         />
       ) : null}

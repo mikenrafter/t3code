@@ -347,6 +347,8 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.tool-overrides-updated":
     case "thread.marked-unread":
       return { ...projection, thread: event.payload };
+    case "thread.recovery-group-registered":
+      return projection;
     case "thread.visit-recorded":
       return {
         ...projection,

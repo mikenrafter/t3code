@@ -11,6 +11,21 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { PendingQuestionPicker } from "./PendingQuestionPicker";
+import { TimelineQuestionCard } from "./TimelineQuestionCard";
+import {
+  finishQuestionJump,
+  NO_INBOX_QUESTIONS,
+  questionKey,
+  type InboxQuestion,
+  type QuestionJump,
+  type QuestionTarget,
+} from "./questionInbox";
+import {
+  useOffscreenQuestions,
+  useQuestionTimeline,
+  useQuestionTimelineNavigation,
+} from "./useQuestionTimelineNavigation";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
@@ -21,6 +36,7 @@ import {
   type RunAttemptId,
   type ServerProviderSkill,
   type RunId,
+  type RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -229,6 +245,7 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly cursor?: string | null;
   readonly onLoadEarlier: (throughEntryId?: string) => void;
 }
 
@@ -343,6 +360,9 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  inboxQuestions?: readonly InboxQuestion[];
+  sidebarQuestionJump?: QuestionJump | null;
+  onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
   findExpanded?: boolean;
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
@@ -389,7 +409,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   awaitingUser = null,
   awaitingRequestId = null,
   listRef,
-  timelineEntries,
+  timelineEntries: inputTimelineEntries,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -441,11 +461,36 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  inboxQuestions = NO_INBOX_QUESTIONS,
+  sidebarQuestionJump = null,
+  onOpenQuestion,
 }: MessagesTimelineProps) {
   const gt = useGT();
   const canvas = useChatCanvas();
   const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  const {
+    entries: timelineEntries,
+    byEntryId: questionByEntryId,
+    entryIdByQuestion,
+  } = useQuestionTimeline(inputTimelineEntries, inboxQuestions);
+  const [pickerJump, setPickerJump] = useState<{
+    readonly threadKey: string;
+    readonly target: QuestionTarget;
+  } | null>(null);
+  const questionJump =
+    sidebarQuestionJump ?? (pickerJump?.threadKey === listIdentityKey ? pickerJump : null);
+  const jumpQuestion = questionJump
+    ? inboxQuestions.find(
+        ({ target }) =>
+          questionKey(target) === questionKey(questionJump.target) &&
+          (questionJump.target.turnItemId === undefined ||
+            target.turnItemId === questionJump.target.turnItemId),
+      )
+    : undefined;
+  const questionJumpRowId = jumpQuestion ? entryIdByQuestion.get(jumpQuestion) : undefined;
+  const questionPickerTopInset = findOpen ? 48 : 8;
+  const questionContentTopInset = questionPickerTopInset + 32;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -482,6 +527,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ? timelineListStateFor(listIdentityKey)
     : listState;
   if (identityChanged) {
+    if (pickerJump !== null) setPickerJump(null);
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
@@ -878,6 +924,33 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
+  const finishJump = (jump: NonNullable<typeof questionJump>) => {
+    if ("threadRef" in jump) finishQuestionJump(jump);
+    else setPickerJump((current) => (current === jump ? null : current));
+  };
+  useQuestionTimelineNavigation({
+    jump: questionJump,
+    rowId: questionJumpRowId,
+    listRef,
+    viewportRef,
+    historyReady: !syncing,
+    listReady: findListReady && !restoringThreadPosition && settlingListIdentity === null,
+    pendingQuestion: jumpQuestion !== undefined,
+    firstEntryId: timelineEntries[0]?.id,
+    history: historyControls,
+    bottomInset: contentInsetEndAdjustment,
+    topInset: questionContentTopInset,
+    onFinish: finishJump,
+  });
+  const { offscreen: offscreenQuestions, measure: measureOffscreenQuestions } =
+    useOffscreenQuestions({
+      threadKey: listIdentityKey,
+      questions: inboxQuestions,
+      entryIdByQuestion,
+      listRef,
+      topInset: questionContentTopInset,
+      bottomInset: contentInsetEndAdjustment,
+    });
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
@@ -897,6 +970,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(questionJumpRowId === undefined ? [] : [questionJumpRowId]),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1011,6 +1085,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     minimapRefreshFrameRef.current = requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
       refreshMinimap();
+      measureOffscreenQuestions();
     });
   });
 
@@ -1018,6 +1093,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   useLayoutEffect(() => {
     if (!restoringThreadPosition) scheduleMinimapRefresh();
   }, [restoringThreadPosition, scheduleMinimapRefresh]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remeasures question visibility after the rows or the usable viewport change
+  useLayoutEffect(() => {
+    if (inboxQuestions.length > 0) scheduleMinimapRefresh();
+  }, [
+    contentInsetEndAdjustment,
+    inboxQuestions,
+    questionContentTopInset,
+    rows,
+    scheduleMinimapRefresh,
+  ]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1276,6 +1362,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
   const listHeader = (
     <>
+      {inboxQuestions.length > 0 ? (
+        <div aria-hidden className={findOpen ? "h-20" : "h-10"} />
+      ) : null}
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
@@ -1423,13 +1512,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <TimelineRowContent
+              row={item}
+              question={questionByEntryId.get(item.id)}
+              onOpenQuestion={onOpenQuestion}
+            />
           </AudioPreviewUnmountContext>
         </div>
       </div>
     </TimelineRowCtx>
   );
-  const listExtraData = { identity: listIdentityKey, rowCount: rows.length, sharedState };
+  const listExtraData = {
+    identity: listIdentityKey,
+    rowCount: rows.length,
+    sharedState,
+    questionByEntryId,
+    onOpenQuestion,
+  };
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
@@ -1517,6 +1616,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
               maintainScrollAtEnd={
                 citationPositioning ||
+                questionJumpRowId !== undefined ||
                 (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
                 anchoredEndSpace ||
                 !liveFollowEnabled ||
@@ -1529,7 +1629,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
+                findActive ||
+                citationPositioning ||
+                questionJumpRowId !== undefined ||
+                restoringThreadPosition
                   ? false
                   : maintainVisibleContentPosition
               }
@@ -1547,6 +1650,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
+            {offscreenQuestions.length > 0 ? (
+              <div
+                className={cn(
+                  "pointer-events-none absolute inset-x-0 z-10 flex justify-center",
+                  findOpen ? "top-12" : "top-2",
+                )}
+              >
+                <div className="pointer-events-auto">
+                  <PendingQuestionPicker
+                    questions={offscreenQuestions}
+                    onSelect={(target) => {
+                      if (sidebarQuestionJump) finishQuestionJump(sidebarQuestionJump);
+                      setPickerJump({ threadKey: listIdentityKey, target });
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
             <TimelineMinimap
               items={minimapItems}
               hasPersistentGutter={minimapHasPersistentGutter}
@@ -1669,7 +1790,15 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  question,
+  onOpenQuestion,
+}: {
+  row: TimelineRow;
+  question: InboxQuestion | undefined;
+  onOpenQuestion: ((requestId: RuntimeRequestId) => void) | undefined;
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1753,7 +1882,18 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
-      {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      {row.kind === "event" ? (
+        question ? (
+          <TimelineQuestionCard
+            key={row.id}
+            row={row}
+            question={question}
+            onOpenQuestion={onOpenQuestion}
+          />
+        ) : (
+          <V2EventTimelineRow row={row} />
+        )
+      ) : null}
     </div>
   );
 });

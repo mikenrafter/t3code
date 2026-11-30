@@ -125,6 +125,37 @@ const ownThread = Effect.fn("mcp.ownThread")(function* (target?: ThreadId) {
 });
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  t3_thread_recovery_register: McpToolAccess.writesOwnerWork(
+    "register recovery groups",
+    Effect.fn("mcp.registerRecoveryGroup")(function* ({ originalThreadId, ...registration }) {
+      const { scope, threads } = yield* readCaller();
+      if (
+        scope.thread !== undefined ||
+        scope.client?.access !== "full-access" ||
+        scope.client.linked === true
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Register recovery groups with the local full-access CLI or MCP client.",
+        });
+      }
+      yield* threads
+        .dispatch({
+          type: "thread.recovery.register",
+          commandId: yield* newCommandId(),
+          threadId: originalThreadId,
+          ...registration,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorRecoveryRegistrationRefused"
+              ? new OrchestratorMcpFailure({ code: error.code, message: error.message })
+              : dispatchFailure(error),
+          ),
+        );
+      return { registered: true as const };
+    }),
+  ),
   ask_async: McpToolAccess.actsAsCaller(
     Effect.fn("mcp.askAsync")(function* ({ blocking: _blocking, urgency, ...question }) {
       const {

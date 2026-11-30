@@ -89,6 +89,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -2396,7 +2397,7 @@ describe("ClaudeAdapterV2 resumeThread", () => {
 });
 
 describe("ClaudeAdapterV2 resume compaction", () => {
-  it.effect("resolves and cancels the SDK resume dialog through structured runtime input", () =>
+  it.effect("redirects new native questions without blocking the SDK resume dialog", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2445,9 +2446,19 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         },
       });
       const threadId = ThreadId.make("thread-claude-resume");
+      const providerSessionId = ProviderSessionId.make("provider-session-claude-resume");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-resume"),
+        threadId,
+        providerSessionId,
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer claude-resume-test",
+        browserToolsAvailable: false,
+      });
       const runtime = yield* adapter.openSession({
         threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-claude-resume"),
+        providerSessionId,
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
       });
@@ -2600,6 +2611,28 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         },
         toolUseID: "tool-question-full-access",
       });
+      // A live Lab toggle must reach subsequent tool calls while the SDK query stays open.
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ questionInboxEnabled: true });
+      assert.deepEqual(
+        yield* Effect.promise(() =>
+          canUseTool!(
+            "AskUserQuestion",
+            { questions: [] },
+            {
+              signal: AbortSignal.abort(),
+              toolUseID: "tool-question-lab",
+              requestId: "request-question-lab",
+            },
+          ),
+        ),
+        {
+          behavior: "deny",
+          message:
+            "The T3 Code Question Inbox Lab disables this question tool. Call T3 Code's `ask_async` tool to ask the user.",
+          toolUseID: "tool-question-lab",
+        },
+      );
       const longPlan = `# Deployment plan\n\n${"Validate every region before promotion.\n".repeat(120)}`;
       const proposedPlanEvent = yield* runtime.events.pipe(
         Stream.filter((event) => event.type === "plan.updated"),
@@ -2678,6 +2711,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+          ServerSettings.layerTest(),
         ),
       ),
     ),

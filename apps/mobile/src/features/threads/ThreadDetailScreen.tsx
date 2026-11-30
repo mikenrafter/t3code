@@ -1,3 +1,4 @@
+import { inboxQuestionsForThread, inboxQuestionTarget } from "../home/questionInbox";
 import { AnswerSheet } from "../home/QuestionInboxShelf";
 import { questionInboxThreadsAtom } from "../../state/threads";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
@@ -50,6 +51,7 @@ import type {
   EnvironmentId,
   MessageId,
   RuntimeRequestId,
+  ThreadId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
   UsageLimitsReport,
@@ -157,9 +159,11 @@ import { useThreadServerBrowserTabCount } from "../../state/preview";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
-  finishThreadMessageJump,
-  pendingThreadMessageJump,
+  finishThreadJump,
+  pendingThreadJump,
+  requestThreadQuestionJump,
   subscribeThreadMessageJump,
+  threadQuestionMatches,
 } from "./threadMessageJump";
 import {
   clearThreadComposerError,
@@ -442,9 +446,11 @@ function ThreadDetailBody(
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
   const questionThreads = useAtomValue(questionInboxThreadsAtom);
-  const findQuestion = (requestId: RuntimeRequestId) => {
+  const findQuestion = (requestId: RuntimeRequestId, threadId?: ThreadId) => {
     for (const thread of questionThreads) {
-      if (thread.environmentId !== props.environmentId) continue;
+      if (thread.environmentId !== props.environmentId || (threadId && thread.id !== threadId)) {
+        continue;
+      }
       const question = thread.source.pendingQuestions?.find(
         (entry) => entry.requestId === requestId,
       );
@@ -462,12 +468,20 @@ function ThreadDetailBody(
     }
     return null;
   };
+  const questionInboxEnabled = props.serverConfig?.settings.questionInboxEnabled === true;
+  const pendingUserInput = props.activePendingUserInput;
+  const composerPendingUserInput =
+    questionInboxEnabled &&
+    pendingUserInput !== null &&
+    findQuestion(pendingUserInput.requestId, props.selectedThread.id) !== null
+      ? null
+      : pendingUserInput;
   const [answeringQuestion, setAnsweringQuestion] = useState<ReturnType<typeof findQuestion>>(null);
   const openQuestion = (requestId: RuntimeRequestId) =>
     setAnsweringQuestion(findQuestion(requestId));
   const closeQuestion = () => setAnsweringQuestion(null);
   const currentQuestion = answeringQuestion
-    ? findQuestion(answeringQuestion.question.requestId)
+    ? findQuestion(answeringQuestion.question.requestId, answeringQuestion.question.threadId)
     : null;
 
   const openLinkedThread = useOpenLinkedThread();
@@ -904,7 +918,7 @@ function ThreadDetailBody(
             : null,
       };
     }
-    if (props.activePendingApproval !== null || props.activePendingUserInput !== null) {
+    if (props.activePendingApproval !== null || composerPendingUserInput !== null) {
       return null;
     }
     if (props.creationState?.kind === "preparing") {
@@ -975,26 +989,40 @@ function ThreadDetailBody(
     devicePreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
-  // A palette message result opens the thread at that message: earlier
-  // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
-    pendingThreadMessageJump(selectedThreadKey),
+  const jumpTarget = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadJump(selectedThreadKey),
   );
-  const jumpMessageLoaded =
-    jumpMessageId !== null &&
-    selectedThreadFeed.some((entry) => entry.type === "message" && entry.id === jumpMessageId);
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        const current = pendingThreadJump(selectedThreadKey);
+        if (current !== null && current.kind !== "message") {
+          finishThreadJump(selectedThreadKey, current);
+        }
+      },
+      [selectedThreadKey],
+    ),
+  );
+  const jumpLoaded =
+    jumpTarget !== null &&
+    selectedThreadFeed.some((entry) =>
+      jumpTarget.kind === "message"
+        ? entry.type === "message" && entry.id === jumpTarget.messageId
+        : threadQuestionMatches(entry, jumpTarget),
+    );
   const historyForJump = props.historyControls;
-  // History down to the message in one request; another page if it is not
-  // there yet.
   const loadEarlierForJump = useEffectEvent(() => {
-    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
+    if (jumpTarget === null) return;
+    const entryId = jumpTarget.kind === "message" ? jumpTarget.messageId : jumpTarget.turnItemId;
+    if (entryId === undefined) historyForJump?.onLoadEarlier();
+    else historyForJump?.onLoadThrough(entryId);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads history until the requested row can scroll into view
   useEffect(() => {
-    if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
-    if (historyForJump?.loading) return;
-    if (!historyForJump?.hasMoreHistory || historyForJump.error !== null) {
-      finishThreadMessageJump(selectedThreadKey);
+    if (jumpTarget === null || jumpLoaded || contentPresentationKind !== "ready") return;
+    if (historyForJump?.loading || historyForJump?.error != null) return;
+    if (!historyForJump?.hasMoreHistory) {
+      finishThreadJump(selectedThreadKey, jumpTarget);
       return;
     }
     loadEarlierForJump();
@@ -1003,8 +1031,8 @@ function ThreadDetailBody(
     historyForJump?.error,
     historyForJump?.hasMoreHistory,
     historyForJump?.loading,
-    jumpMessageId,
-    jumpMessageLoaded,
+    jumpTarget,
+    jumpLoaded,
     selectedThreadKey,
   ]);
   // A queued-run edit, question or approval owns the composer, and its send carries no fresh session.
@@ -1036,13 +1064,15 @@ function ThreadDetailBody(
     readonly requestId: RuntimeRequestId;
     readonly collapsed: boolean;
   } | null>(null);
-  const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
+  const activeUserInputRequestId = composerPendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
-    activeUserInputRequestId !== null || props.creationState?.kind === "failed";
+    activeUserInputRequestId !== null ||
+    (props.activePendingApproval !== null && pendingUserInput !== null) ||
+    props.creationState?.kind === "failed";
   const pendingMessageEditBlocked =
     queuedRunEditBlockedReason(
-      { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
+      { openQuestionCount: pendingUserInput === null ? 0 : 1 },
       messages,
     ) !== null;
   const [usageLimitsPanel, setUsageLimitsPanel] = useState<{
@@ -1264,7 +1294,8 @@ function ThreadDetailBody(
     return () => {
       scope.abort();
       if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
-      finishThreadMessageJump(selectedThreadKey);
+      const pending = pendingThreadJump(selectedThreadKey);
+      if (pending !== null) finishThreadJump(selectedThreadKey, pending);
     };
   }, [selectedThreadKey]);
   const handleToggleUserInputCollapsed = () => {
@@ -1604,8 +1635,18 @@ function ThreadDetailBody(
               <ColumnWidth width={columnWidth}>
                 <ThreadFeed
                   workQueue={props.selectedThread.workQueue}
-                  canOpenQuestion={(requestId) => findQuestion(requestId) !== null}
-                  onOpenQuestion={openQuestion}
+                  canOpenQuestion={(requestId) =>
+                    findQuestion(requestId, props.selectedThread.id) !== null
+                  }
+                  onOpenQuestion={(requestId) =>
+                    setAnsweringQuestion(findQuestion(requestId, props.selectedThread.id))
+                  }
+                  pendingQuestions={
+                    questionInboxEnabled ? inboxQuestionsForThread(props.selectedThread) : undefined
+                  }
+                  onJumpToQuestion={(question) =>
+                    requestThreadQuestionJump(selectedThreadKey, inboxQuestionTarget(question))
+                  }
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
@@ -1637,8 +1678,13 @@ function ThreadDetailBody(
                   listRef={listRef}
                   freeze={freeze}
                   anchorMessageId={anchorMessageId}
-                  jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                  onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                  jumpToMessageId={
+                    jumpLoaded && jumpTarget?.kind === "message" ? jumpTarget.messageId : null
+                  }
+                  jumpToQuestion={jumpLoaded && jumpTarget?.kind !== "message" ? jumpTarget : null}
+                  onJumpedToMessage={() => {
+                    if (jumpTarget !== null) finishThreadJump(selectedThreadKey, jumpTarget);
+                  }}
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                   keyboardOffset={composerKeyboardOffset}
                   sendingWithKeyboard={sendingWithKeyboard}
@@ -1882,7 +1928,7 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    {props.activePendingApproval || props.activePendingUserInput ? (
+                    {props.activePendingApproval || composerPendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
                         style={
@@ -1913,13 +1959,13 @@ function ThreadDetailBody(
                             />
                           </Animated.ScrollView>
                         ) : null}
-                        {props.activePendingUserInput ? (
+                        {composerPendingUserInput ? (
                           <PendingUserInputCard
                             environmentId={props.environmentId}
                             threadId={props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
-                            pendingUserInput={props.activePendingUserInput}
+                            pendingUserInput={composerPendingUserInput}
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}

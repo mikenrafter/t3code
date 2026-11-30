@@ -17,6 +17,8 @@ import {
   ProviderUserInputAnswers,
   IsoDateTime,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadRecoveryRegisterInput,
+  OrchestratorMcpThreadRecoveryRegisterResult,
   OrchestrationV2DispatchCommandResult,
   ThreadId,
   RunId,
@@ -196,6 +198,15 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ]),
 }).annotate(Tool.Destructive, true);
 
+const ThreadRecoveryRegisterTool = Tool.make("t3_thread_recovery_register", {
+  ...commandTool,
+  description: "Record the recovery roles of existing top-level threads on this server.",
+  parameters: OrchestratorMcpThreadRecoveryRegisterInput,
+  success: OrchestratorMcpThreadRecoveryRegisterResult,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
@@ -316,6 +327,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
+  ThreadRecoveryRegisterTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

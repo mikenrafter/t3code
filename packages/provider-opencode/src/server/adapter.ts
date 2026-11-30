@@ -3582,7 +3582,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
         // OpenCode runs each step with the agent and system prompt of the latest
         // user message, so every prompt in a turn, steers included, repeats them.
-        const turnPromptOptions = (turn: ActiveOpenCodeTurn) => {
+        const turnPromptOptions = Effect.fnUntraced(function* (turn: ActiveOpenCodeTurn) {
           const agent =
             getModelSelectionStringOptionValue(turn.modelSelection, "agent") ??
             (turn.runtimePolicy.interactionMode === "plan" ? "plan" : undefined);
@@ -3596,13 +3596,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 harness: "OpenCode",
                 model: turn.modelSelection.model,
                 agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
+                questionInboxEnabled:
+                  hasT3Mcp &&
+                  (yield* host.settings.get.pipe(
+                    Effect.map((settings) => settings.questionInboxEnabled),
+                    Effect.orElseSucceed(() => false),
+                  )),
                 runtimePolicy: turn.runtimePolicy,
               }),
             ]
               .filter(Boolean)
               .join("\n\n"),
           };
-        };
+        });
 
         // Native commands await generation; user-message receipts admit their background requests.
         const submitPrompt = Effect.fn("OpenCode.submitPrompt")(function* (
@@ -4068,7 +4074,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   sessionID: sessionId,
                   messageID: turn.admissionMessageId!,
                   model: parsedModel,
-                  ...turnPromptOptions(turn),
+                  ...(yield* turnPromptOptions(turn)),
                   parts,
                 },
                 admissionAbortController!,
@@ -4215,7 +4221,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   sessionID: sessionId,
                   messageID: turn.admissionMessageId,
                   model: parsedModel,
-                  ...turnPromptOptions(turn),
+                  ...(yield* turnPromptOptions(turn)),
                   parts,
                 },
                 admissionAbortController!,

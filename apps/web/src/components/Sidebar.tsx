@@ -1,4 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  recoveryChatRelatedRows,
+  recoveryChatThreadKey,
+} from "@t3tools/client-runtime/state/recovery-chats";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
@@ -77,6 +81,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -261,6 +266,8 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarQuestionInbox } from "./sidebar/SidebarQuestionInbox";
+import { SidebarRecoveryDisclosure, useSidebarRecoveryChats } from "./sidebar/SidebarRecoveryChats";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -1382,8 +1389,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
-    orderedThreadKeys,
-    threadByKey,
+    orderedThreadKeys: ungroupedThreadKeys,
+    threadByKey: ungroupedThreadsByKey,
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
@@ -1410,6 +1417,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+  const recoveryChats = useSidebarRecoveryChats({
+    canonicalThreads: searchableThreads,
+    visibleThreadsByKey: ungroupedThreadsByKey,
+    serverConfigs,
+    sectionByThreadKey,
+    routeThreadKey: routeRowThreadKey,
+    threadKey: threadShellKey,
+  });
+  const threadByKey = recoveryChats.renderedThreadsByKey ?? ungroupedThreadsByKey;
+  const orderedThreadKeys = recoveryChats.renderedThreadsByKey
+    ? [...recoveryChats.renderedThreadsByKey.keys()]
+    : ungroupedThreadKeys;
+  const workingRowCount = workingThreads.length - recoveryChats.foldedCount.working;
+  const snoozedRowCount = snoozedThreads.length - recoveryChats.foldedCount.snoozed;
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -2043,11 +2064,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeRows = rowsOf(activeThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
-    if (workingThreads.length > 0) {
+    if (workingRowCount > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
     }
-    if (snoozedThreads.length > 0) {
+    if (snoozedRowCount > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
@@ -2082,6 +2103,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
+    orderedThreadKeys.join("\n"),
     projectFolders
       ?.map(
         (folder) =>
@@ -2216,7 +2238,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !checkThreadOperations(
         [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
+          const thread = ungroupedThreadsByKey.get(key);
           return thread ? [thread] : [];
         }),
       )
@@ -2235,7 +2257,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
         target.section === "active"
-          ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
+          ? new Map(
+              [...ungroupedThreadsByKey].map(([key, thread]) => [
+                key,
+                thread.activeOrderKey ?? null,
+              ]),
+            )
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
     };
@@ -2307,7 +2334,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       const keyWrites = plan.kind === "pin" ? plan.extraAssignments : plan.assignments;
       for (const assignment of keyWrites) {
-        const thread = threadByKey.get(assignment.id);
+        const thread = ungroupedThreadsByKey.get(assignment.id);
         if (thread === undefined) continue;
         if (
           !(await run(
@@ -3423,6 +3450,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     return (
                       <SidebarSearchResultRow
                         isSettled={settledThreadKeys.has(threadKey)}
+                        showRecoveryIncident={recoveryChats.enabledEnvironmentIds.has(
+                          thread.environmentId,
+                        )}
                         key={threadKey}
                         thread={thread}
                         project={
@@ -3530,6 +3560,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </div>
           ) : null}
           {!isSearchingThreads ? (
+            <SidebarQuestionInbox
+              threads={threads}
+              serverConfigs={serverConfigs}
+              environmentLabels={environmentLabelById}
+              onNavigate={navigateToThread}
+            />
+          ) : null}
+          {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -3556,18 +3594,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   )}
                 >
                   {(() => {
-                    const renderThreadRow = (
+                    const renderThreadMember = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      recoveryDisclosure?: ReactNode,
+                      recoveryRelatedParent?: string,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
-                      const rowVariant = folderRow
+                      const inFolder =
+                        folderRow !== undefined ||
+                        (recoveryRelatedParent !== undefined &&
+                          section === "active" &&
+                          projectFolders !== null);
+                      const rowVariant = inFolder
                         ? folderRowsMultiline
                           ? "folder-multiline"
                           : "folder"
@@ -3580,13 +3625,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
+                            recoveryRelatedParent !== undefined ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
                           }
                           thread={thread}
+                          showRecoveryIncident={recoveryChats.enabledEnvironmentIds.has(
+                            thread.environmentId,
+                          )}
+                          showRecoveryDetails={
+                            recoveryDisclosure !== undefined || recoveryRelatedParent !== undefined
+                          }
+                          recoveryDisclosure={recoveryDisclosure}
+                          recoveryRelated={recoveryRelatedParent !== undefined}
                           variant={rowVariant}
                           navigationParent={
+                            recoveryRelatedParent ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
                               ? `shelf:${section}`
@@ -3665,6 +3720,53 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />
                       );
                     };
+                    const renderThreadRow = (
+                      thread: EnvironmentThreadShell,
+                      section: SidebarSection,
+                      folderRow?: string,
+                    ) => {
+                      const memberKey = recoveryChatThreadKey(thread);
+                      if (recoveryChats.relatedThreadKeys.has(memberKey)) return null;
+                      const primary = recoveryChats.primaryByThreadKey.get(memberKey);
+                      if (!primary) return renderThreadMember(thread, section, folderRow);
+                      const expanded = recoveryChats.expandedGroups.has(primary.key);
+                      return (
+                        <Fragment key={primary.key}>
+                          {renderThreadMember(
+                            thread,
+                            section,
+                            folderRow,
+                            <SidebarRecoveryDisclosure
+                              expanded={expanded}
+                              active={routeRowThreadKey === threadShellKey(thread)}
+                              threadKey={threadShellKey(thread)}
+                              onToggle={() => recoveryChats.setExpanded(primary.key, !expanded)}
+                            />,
+                          )}
+                          {expanded
+                            ? recoveryChatRelatedRows(primary.group.related).map(
+                                ({ thread: member, startsEarlierEpisode }) => (
+                                  <Fragment key={threadShellKey(member)}>
+                                    {startsEarlierEpisode ? (
+                                      <li
+                                        role="separator"
+                                        className="ms-5 me-2 my-1.5 h-px list-none bg-sidebar-border"
+                                      />
+                                    ) : null}
+                                    {renderThreadMember(
+                                      member,
+                                      sectionByThreadKey.get(threadShellKey(member)) ?? section,
+                                      undefined,
+                                      undefined,
+                                      threadShellKey(thread),
+                                    )}
+                                  </Fragment>
+                                ),
+                              )
+                            : null}
+                        </Fragment>
+                      );
+                    };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
@@ -3684,7 +3786,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        items.push(
+                          renderThreadRow(ungroupedThreadsByKey.get(item.key)!, item.section),
+                        );
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -3785,7 +3889,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               marker="working-header"
                               className="mt-auto"
                               label={gt("Working", { $context: "sidebar section" })}
-                              count={workingThreads.length}
+                              count={workingRowCount}
                               toggle={{
                                 expanded: workingShelfExpanded,
                                 onToggle: toggleWorkingShelf,
@@ -3798,9 +3902,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
-                              className={cn(workingThreads.length === 0 && "mt-auto")}
+                              className={cn(workingRowCount === 0 && "mt-auto")}
                               label={gt("Snoozed", { $context: "sidebar section" })}
-                              count={snoozedThreads.length}
+                              count={snoozedRowCount}
                               toggle={{
                                 expanded: snoozedShelfExpanded,
                                 onToggle: toggleSnoozedShelf,

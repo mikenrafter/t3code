@@ -422,6 +422,7 @@ export interface ThreadListV2Item {
   readonly variant: "card" | "slim";
   readonly snoozed: boolean;
   readonly pinned: boolean;
+  readonly hiddenByShelf?: true;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
 }
@@ -524,6 +525,7 @@ export function threadListV2ListItemsAreEqual(
         previous.item.variant === item.item.variant &&
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
+        previous.item.hiddenByShelf === item.item.hiddenByShelf &&
         previous.item.wokeAt === item.item.wokeAt &&
         previous.item.openQuestionCount === item.item.openQuestionCount &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
@@ -689,6 +691,12 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
+  return withThreadListV2Dividers(result);
+}
+
+export function withThreadListV2Dividers(
+  result: ReadonlyArray<ThreadListV2ListItem>,
+): ThreadListV2ListItem[] {
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
     const next = result[index + 1];
@@ -739,6 +747,7 @@ export function buildThreadListV2Items(input: {
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
+  readonly recoveryChatsEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -909,18 +918,20 @@ export function buildThreadListV2Items(input: {
       parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
   );
   const selectedThreadKey = input.selectedThreadKey ?? null;
-  const visibleWorking =
+  const isSelected = (thread: EnvironmentThreadShell) =>
+    `${thread.environmentId}:${thread.id}` === selectedThreadKey;
+  const keepInCollapsedShelf = (thread: EnvironmentThreadShell) =>
+    isSelected(thread) ||
+    (thread.source.recoveryGroup !== undefined &&
+      input.recoveryChatsEnvironmentIds?.has(thread.environmentId) === true);
+  const workingForLayout =
     input.workingShelfExpanded === true
       ? orderedWorking
-      : orderedWorking.filter(
-          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
-        );
-  const visibleSnoozed =
+      : orderedWorking.filter(keepInCollapsedShelf);
+  const snoozedForLayout =
     input.snoozedShelfExpanded === true
       ? orderedSnoozed
-      : orderedSnoozed.filter(
-          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
-        );
+      : orderedSnoozed.filter(keepInCollapsedShelf);
   const orderedSettled = sortSettledThreadsReusingLast(settled);
   const listedSettled =
     input.isListedSettled === undefined
@@ -972,23 +983,29 @@ export function buildThreadListV2Items(input: {
     });
   }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
-  for (const thread of visibleWorking) {
+  for (const thread of workingForLayout) {
     items.push({
       thread,
       variant: "card",
       snoozed: false,
       pinned: false,
+      ...(input.workingShelfExpanded !== true && !isSelected(thread)
+        ? { hiddenByShelf: true as const }
+        : {}),
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
     });
   }
   const snoozedShelfHeaderIndex = orderedSnoozed.length > 0 ? items.length : null;
-  for (const thread of visibleSnoozed) {
+  for (const thread of snoozedForLayout) {
     items.push({
       thread,
       variant: "slim",
       snoozed: true,
       pinned: false,
+      ...(input.snoozedShelfExpanded !== true && !isSelected(thread)
+        ? { hiddenByShelf: true as const }
+        : {}),
       wokeAt: null,
       isLast: false,
     });

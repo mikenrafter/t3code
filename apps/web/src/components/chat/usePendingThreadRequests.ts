@@ -277,6 +277,7 @@ export function usePendingThreadRequests(input: {
   readonly activeThreadId: ThreadId | null;
   readonly serverProjection: ThreadStructure | null;
   readonly supportsQuestionAttachments: boolean;
+  readonly questionInboxEnabled?: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
   readonly promptRef: { current: string };
@@ -288,6 +289,7 @@ export function usePendingThreadRequests(input: {
     activeThreadId,
     serverProjection,
     supportsQuestionAttachments,
+    questionInboxEnabled = false,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
@@ -329,11 +331,43 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
-  const pendingUserInputs =
+  const orderedUserInputs =
     pendingRequests.userInputs.length === 0
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
+  const [selectedQuestion, setSelectedQuestion] = useState<{
+    environmentId: EnvironmentId;
+    threadId: ThreadId;
+    requestId: RuntimeRequestId;
+  } | null>(null);
+  const selectedUserInput =
+    questionInboxEnabled &&
+    selectedQuestion?.environmentId === environmentId &&
+    selectedQuestion.threadId === activeThreadId
+      ? orderedUserInputs.find((request) => request.requestId === selectedQuestion.requestId)
+      : undefined;
+  if (selectedQuestion !== null && selectedUserInput === undefined) setSelectedQuestion(null);
+  const composerRequests = questionInboxEnabled
+    ? orderedUserInputs.filter(
+        (request) => request === selectedUserInput || request.responseCapability !== "message",
+      )
+    : orderedUserInputs;
+  const pendingUserInputs =
+    selectedUserInput !== undefined && composerRequests[0] !== selectedUserInput
+      ? [selectedUserInput, ...composerRequests.filter((request) => request !== selectedUserInput)]
+      : composerRequests;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
+  const selectPendingUserInput = useStableCallback((requestId: RuntimeRequestId) => {
+    if (
+      !questionInboxEnabled ||
+      activeThreadId === null ||
+      !orderedUserInputs.some((request) => request.requestId === requestId)
+    ) {
+      return false;
+    }
+    setSelectedQuestion({ environmentId, threadId: activeThreadId, requestId });
+    return true;
+  });
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
     activeThreadId,
@@ -667,6 +701,10 @@ export function usePendingThreadRequests(input: {
   return {
     pendingApprovals,
     pendingUserInputs,
+    selectPendingUserInput,
+    closeSelectedUserInput: selectedUserInput?.responseCapability === "message"
+      ? () => setSelectedQuestion(null)
+      : undefined,
     activePendingApproval,
     activePendingUserInput,
     activePendingIsResponding,

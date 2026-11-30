@@ -2213,6 +2213,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     type: "text",
                     text: buildRuntimeInstructions({
                       agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                      questionInboxEnabled:
+                        hasT3Mcp &&
+                        (yield* providerHost.settings.get.pipe(
+                          Effect.map((settings) => settings.questionInboxEnabled),
+                          Effect.orElseSucceed(() => false),
+                        )),
                       harness: "Muse Code",
                       model: session.model ?? undefined,
                       reasoningEffort: effort,

@@ -80,10 +80,11 @@ interface ProbeProps {
   environmentId: EnvironmentId;
   projection: OrchestrationV2ThreadProjection;
   loading?: boolean;
+  questionInboxEnabled?: boolean;
   draftTarget?: DraftId;
 }
 
-function useProbeRequests({ environmentId, projection, loading = false, draftTarget }: ProbeProps) {
+function useProbeRequests({ environmentId, projection, loading = false, draftTarget, questionInboxEnabled = false }: ProbeProps) {
   const promptRef = useRef("");
   const composerRef = useRef(null);
   const requests = usePendingThreadRequests({
@@ -91,6 +92,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     activeThreadId: projection.thread.id,
     serverProjection: loading ? null : projection,
     supportsQuestionAttachments: false,
+    questionInboxEnabled,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
     setComposerDraftPrompt: (target, prompt) =>
       useComposerDraftStore.getState().setPrompt(target, prompt),
@@ -116,6 +118,25 @@ function PendingRequestsProbe(props: ProbeProps) {
   });
   return null;
 }
+
+// why: jumping to an async item must leave the composer ready to send an ordinary message.
+// catches: using the oldest async item as the active composer request without a card click.
+// reaches: when the card selects the second async request, the composer opens that request.
+it("opens a Lab async question in the composer only after selection", async () => {
+  const projection = questionProjection(threadRef.threadId);
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={threadRef.environmentId} projection={projection} questionInboxEnabled />,
+  );
+  expect(requests.activePendingUserInput).toBeNull();
+  expect(requests.pendingUserInputs).toEqual([]);
+  await act(() => requests.selectPendingUserInput(RuntimeRequestId.make("second")));
+  expect(requests.activePendingUserInput?.requestId).toBe("second");
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Draft"));
+  await act(() => requests.closeSelectedUserInput?.());
+  expect(requests.activePendingUserInput).toBeNull();
+  await act(() => requests.selectPendingUserInput(RuntimeRequestId.make("second")));
+  expect(requests.activePendingDraftAnswers["question-0"]?.customAnswer).toBe("Draft");
+});
 
 it("retains answers, selections and question position after leaving chat, including while the projection reloads", async () => {
   using _timers = fakeTimers();

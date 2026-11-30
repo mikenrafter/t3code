@@ -513,6 +513,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         `;
         // Last, because the new title is what marks the purge as done.
         yield* sql`
+          UPDATE orchestration_v2_projection_recovery_memberships
+          SET incident_json = NULL
+          WHERE thread_id = ${threadId} AND role = 'original' AND ${stillDeleted}
+        `;
+        yield* sql`
           UPDATE projection_threads SET title = ${DELETED_THREAD_TITLE}
           WHERE thread_id = ${threadId} AND ${stillDeleted}
         `;

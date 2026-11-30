@@ -22,7 +22,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   selectThreadCreationDetail,
 } from "./pending-thread-creation";
-import { serverEnvironment } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -71,7 +71,9 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
 let previousQuestionThreads: ReadonlyArray<EnvironmentThreadShell> = [];
 export const questionInboxThreadsAtom = Atom.make((get) => {
   const threads = get(environmentThreadShells.visibleThreadShellsAtom).filter(
-    (thread) => (thread.source.pendingQuestions?.length ?? 0) > 0,
+    (thread) =>
+      (thread.source.pendingQuestions?.length ?? 0) > 0 ||
+      (thread.source.pendingSecretQuestions?.length ?? 0) > 0,
   );
   if (
     threads.length === previousQuestionThreads.length &&
@@ -82,9 +84,18 @@ export const questionInboxThreadsAtom = Atom.make((get) => {
   previousQuestionThreads = threads;
   return threads;
 }).pipe(Atom.withLabel("mobile:question-inbox-threads"));
+export const visibleQuestionInboxThreadsAtom = Atom.make((get) => {
+  const configs = get(environmentServerConfigsAtom);
+  return get(questionInboxThreadsAtom).filter(
+    (thread) => configs.get(thread.environmentId)?.settings.questionInboxEnabled === true,
+  );
+}).pipe(Atom.withLabel("mobile:visible-question-inbox-threads"));
+
 export const openQuestionCountAtom = Atom.make((get) =>
-  get(questionInboxThreadsAtom).reduce(
-    (total, thread) => total + (thread.source.pendingQuestions?.length ?? 0),
+  get(visibleQuestionInboxThreadsAtom).reduce(
+    (total, thread) =>
+      total + (thread.source.pendingQuestions?.length ?? 0) +
+      (thread.source.pendingSecretQuestions?.length ?? 0),
     0,
   ),
 );

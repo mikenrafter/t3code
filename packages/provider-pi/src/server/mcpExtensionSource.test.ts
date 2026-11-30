@@ -501,6 +501,30 @@ describe("Pi MCP tool schemas", () => {
 });
 
 describe("Pi tool discovery permissions", () => {
+  it("redirects only the named question tool before permission checks with the Lab enabled", async () => {
+    const ask = { toolName: "ask_user_question", input: {} };
+    const similarTool = { toolName: "ask_user_question_v2", input: {} };
+    const ctx = { ui: { confirm: assert.fail } };
+    const disabled = await loadMcpBridge({ runtimeMode: "full-access" });
+    const enabled = await loadMcpBridge({
+      runtimeMode: "full-access",
+      questionInboxEnabled: true,
+    });
+    type Hook = (
+      event: { toolName: string; input: unknown },
+      context: typeof ctx,
+    ) => Promise<{ block: boolean; reason: string } | undefined>;
+    const withoutLab = disabled.handlers.get("tool_call") as unknown as Hook;
+    const withLab = enabled.handlers.get("tool_call") as unknown as Hook;
+    assert.isUndefined(await withoutLab(ask, ctx));
+    assert.isUndefined(await withLab(similarTool, ctx));
+    assert.deepEqual(await withLab(ask, ctx), {
+      block: true,
+      reason:
+        "The T3 Code Question Inbox Lab disables this question tool. Call T3 Code's `ask_async` tool to ask the user.",
+    });
+  });
+
   it.each(["approval-required", "auto-accept-edits", "auto"])(
     "allows annotated T3 reads in %s while gating mutations and replacements",
     async (runtimeMode) => {

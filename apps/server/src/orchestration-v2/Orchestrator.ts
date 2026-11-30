@@ -29,6 +29,7 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
+  isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
@@ -56,6 +57,9 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RemoteTaskChild,
+  OrchestrationV2RecoveryGroup,
+  OrchestrationV2RecoveryIncident,
+  type OrchestrationV2RecoveryMembership,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -124,6 +128,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -205,6 +210,12 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import {
+  decodeRecoveryMemberships,
+  recoveryEpisodes,
+  recoveryGroups,
+  selectRecoveryMemberships,
+} from "./RecoveryMemberships.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -237,6 +248,30 @@ import * as ServerSettings from "../serverSettings.ts";
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
+const sameRecoveryGroup = Schema.toEquivalence(OrchestrationV2RecoveryGroup);
+const sameRecoveryIncident = Schema.toEquivalence(OrchestrationV2RecoveryIncident);
+const recoveryOutcomeRank = {
+  flagged: 0,
+  stopped: 1,
+  "model-downgraded": 2,
+} satisfies Record<OrchestrationV2RecoveryIncident["outcome"], number>;
+
+function enrichRecoveryIncident(
+  existing: OrchestrationV2RecoveryIncident,
+  incoming: OrchestrationV2RecoveryIncident,
+): OrchestrationV2RecoveryIncident {
+  const existingRank = recoveryOutcomeRank[existing.outcome];
+  const incomingRank = recoveryOutcomeRank[incoming.outcome];
+  if (incomingRank < existingRank) return existing;
+
+  const [preferred, fallback] =
+    incomingRank > existingRank ? [incoming, existing] : [existing, incoming];
+  return {
+    ...fallback,
+    ...preferred,
+    scope: preferred.scope === "unspecified" ? fallback.scope : preferred.scope,
+  };
+}
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
@@ -259,6 +294,14 @@ export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<Orc
     return `Thread ${this.threadId} already exists. Use a new thread id.`;
   }
 }
+
+export class OrchestratorRecoveryRegistrationRefused extends Schema.TaggedError<OrchestratorRecoveryRegistrationRefused>()(
+  "OrchestratorRecoveryRegistrationRefused",
+  {
+    code: Schema.Literals(["invalid_request", "thread_not_found"]),
+    message: Schema.String,
+  },
+) {}
 
 export class OrchestratorCommandRejectedError extends Schema.TaggedError<OrchestratorCommandRejectedError>()(
   "OrchestratorCommandRejectedError",
@@ -397,6 +440,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
   OrchestratorCommandRejectedError,
+  OrchestratorRecoveryRegistrationRefused,
   OrchestratorProjectionError,
   OrchestratorDomainEventStreamError,
   OrchestratorProviderAdapterError,
@@ -675,6 +719,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.metadata.update":
     case "thread.ask-async":
     case "thread.work-queue.set":
+    case "thread.recovery.register":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -1704,6 +1749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -1990,6 +2036,123 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projectionStore
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
+  const dispatchRecoveryRegistration = Effect.fn("Orchestrator.dispatchRecoveryRegistration")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { type: "thread.recovery.register" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const { threadId: originalThreadId, cyberThreadId, continuationThreadId, incident } = command;
+      const invalid = (message: string) =>
+        new OrchestratorRecoveryRegistrationRefused({ code: "invalid_request", message });
+      if (
+        originalThreadId === cyberThreadId ||
+        originalThreadId === continuationThreadId ||
+        cyberThreadId === continuationThreadId
+      ) {
+        return yield* invalid("Pass a different thread ID for each recovery role.");
+      }
+
+      const requested = new Map<ThreadId, OrchestrationV2RecoveryMembership>([
+        [
+          originalThreadId,
+          { originalThreadId, role: "original", ...(incident === undefined ? {} : { incident }) },
+        ],
+        [cyberThreadId, { originalThreadId, role: "cyber" }],
+      ]);
+      if (continuationThreadId !== undefined) {
+        requested.set(continuationThreadId, { originalThreadId, role: "continuation" });
+      }
+      for (const threadId of requested.keys()) {
+        const thread = yield* findThread(threadId);
+        if (thread === null || thread.deletedAt !== null || !isListedThreadLineage(thread.lineage)) {
+          return yield* new OrchestratorRecoveryRegistrationRefused({
+            code: "thread_not_found",
+            message: `No visible top-level thread has ID ${threadId} on this server.`,
+          });
+        }
+      }
+
+      const registered = yield* selectRecoveryMemberships(sql, [...requested.keys()]).pipe(
+        Effect.flatMap(decodeRecoveryMemberships),
+        mapDispatchError(command),
+      );
+      const episodes = recoveryEpisodes(registered);
+      const episode = episodes.get(originalThreadId);
+      const changes = new Map<ThreadId, OrchestrationV2RecoveryMembership>();
+      for (const [threadId, membership] of requested) {
+        for (const entry of registered) {
+          if (entry.threadId !== threadId) continue;
+          const previous = entry.membership;
+          if (
+            (previous.role === membership.role && previous.originalThreadId !== originalThreadId) ||
+            (previous.role === "cyber") !== (membership.role === "cyber")
+          ) {
+            return yield* invalid(
+              `Thread ${threadId} already belongs to a recovery episode in a conflicting role.`,
+            );
+          }
+        }
+        const assigned = episode?.get(membership.role);
+        if (assigned !== undefined && assigned.threadId !== threadId) {
+          return yield* invalid(
+            `Recovery episode ${originalThreadId} already has thread ${assigned.threadId} in its ${membership.role} role.`,
+          );
+        }
+        const existing = assigned?.membership;
+        if (existing === undefined) {
+          changes.set(threadId, membership);
+        } else if (
+          membership.role === "original" &&
+          membership.incident !== undefined &&
+          existing.role === "original"
+        ) {
+          if (existing.incident === undefined) {
+            changes.set(threadId, membership);
+            continue;
+          }
+          if (existing.incident.sourceRunId !== membership.incident.sourceRunId) {
+            return yield* invalid(
+              `Recovery group ${originalThreadId} already has an incident for a different run.`,
+            );
+          }
+          const enriched = enrichRecoveryIncident(existing.incident, membership.incident);
+          if (!sameRecoveryIncident(existing.incident, enriched)) {
+            changes.set(threadId, { ...membership, incident: enriched });
+          }
+        }
+      }
+
+      if (changes.size === 0) return;
+      if (continuationThreadId !== undefined && episode?.get("continuation") === undefined) {
+        const visited = new Set([originalThreadId]);
+        let next: ThreadId | undefined = continuationThreadId;
+        while (next !== undefined) {
+          if (visited.has(next)) {
+            return yield* invalid("Choose a continuation that does not cycle back to a source.");
+          }
+          visited.add(next);
+          next = episodes.get(next)?.get("continuation")?.threadId;
+        }
+      }
+
+      const previousGroups = recoveryGroups(registered);
+      const updatedGroups = recoveryGroups([
+        ...registered.filter(
+          ({ threadId, membership }) => changes.get(threadId)?.role !== membership.role,
+        ),
+        ...Array.from(changes, ([threadId, membership]) => ({ threadId, membership, deleted: false })),
+      ]);
+      const occurredAt = yield* DateTime.now;
+      const write = emit(events, command);
+      for (const [threadId, group] of updatedGroups) {
+        const previous = previousGroups.get(threadId);
+        if (previous !== undefined && sameRecoveryGroup(previous, group)) continue;
+        const payload = changes.get(threadId) ?? { refresh: true as const };
+        yield* write({ type: "thread.recovery-group-registered", threadId, occurredAt, payload });
+      }
+    },
+  );
 
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
   const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
@@ -16226,6 +16389,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     switch (command.type) {
+      case "thread.recovery.register":
+        yield* dispatchRecoveryRegistration(command, events);
+        break;
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
         const initialMessage = threadCreateInitialMessage(command);
@@ -16949,6 +17115,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
+          command.type === "thread.recovery.register" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -17170,6 +17337,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+    if (command.type === "thread.recovery.register") {
+      return yield* threadDispatch.withDeletionLock(dispatchWithReceiptEffect(command));
+    }
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -18034,6 +18204,7 @@ export const layer: Layer.Layer<
   | ProjectionStoreV2
   | RuntimePolicyV2
   | ServerSettings.ServerSettingsService
+  | SqlClient.SqlClient
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(

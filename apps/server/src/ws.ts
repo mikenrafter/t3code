@@ -971,6 +971,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           afterSequence,
         })
         .pipe(
+          Stream.filter((stored) => stored.event.type !== "thread.recovery-group-registered"),
           Stream.map(threadStreamEventItem),
           coalesceThreadLiveStream,
           Stream.mapError(
@@ -994,6 +995,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           skipUnknownEventTypes: true,
         })
         .pipe(
+          Stream.filter((stored) => stored.event.type !== "thread.recovery-group-registered"),
           Stream.map((stored) => ({
             kind: "event" as const,
             sequence: stored.sequence,

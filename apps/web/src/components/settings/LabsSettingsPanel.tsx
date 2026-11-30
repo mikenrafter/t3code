@@ -42,6 +42,8 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
+        <QuestionInboxRow />
+        <RecoveryChatsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
@@ -169,6 +171,74 @@ function GuestLinksRow() {
           checked={settings.guestSharingEnabled}
           onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
           aria-label={gt("Guest links")}
+        />
+      }
+    />
+  );
+}
+
+function QuestionInboxRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.questionInbox !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("question-inbox")}
+      settingKeys={["questionInboxEnabled"]}
+      description={gt(
+        "Collect agent questions in Needs you and ask agents to use the T3 question tool. Existing Codex and Pi sessions apply provider tool changes after restarting.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["questionInboxEnabled"]}
+          checked={settings.questionInboxEnabled}
+          onCheckedChange={(checked) => updateSettings({ questionInboxEnabled: Boolean(checked) })}
+          aria-label={gt("Question inbox")}
+        />
+      }
+    />
+  );
+}
+
+function RecoveryChatsRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.recoveryChats !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("recovery-chats")}
+      settingKeys={["recoveryChatsEnabled"]}
+      description={gt("Group chats created when work resumes after a provider interruption.")}
+      control={
+        <ScopedSwitch
+          settingKeys={["recoveryChatsEnabled"]}
+          checked={settings.recoveryChatsEnabled}
+          onCheckedChange={(checked) => updateSettings({ recoveryChatsEnabled: Boolean(checked) })}
+          aria-label={gt("Recovery Chats")}
         />
       }
     />

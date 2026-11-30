@@ -3,6 +3,7 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadRecoveryRegisterResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   ProjectId,
@@ -1254,7 +1255,7 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
-const decodeLaunchRequest = Schema.decodeUnknownEffect(
+const decodeJsonRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
@@ -1268,7 +1269,7 @@ const threadStartJsonCommand = Command.make("start-json", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const text = yield* readMessageArgument(flags.message);
-      const request = yield* decodeLaunchRequest(text).pipe(
+      const request = yield* decodeJsonRequest(text).pipe(
         Effect.mapError(
           () => new ThreadUsageError({ detail: "The launch request is not a JSON object." }),
         ),
@@ -1282,12 +1283,44 @@ const threadStartJsonCommand = Command.make("start-json", {
     }).pipe(reportThreadErrors),
   ),
 );
+const threadRecoveryRegisterJsonCommand = Command.make("recovery-register-json", {
+  ...projectLocationFlags,
+  message: messageArgument,
+}).pipe(
+  Command.withDescription(
+    "Register recovery thread roles from a JSON request, or - for stdin, and print the result as JSON.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const text = yield* readMessageArgument(flags.message);
+      const request = yield* decodeJsonRequest(text).pipe(
+        Effect.mapError(
+          () => new ThreadUsageError({ detail: "The registration request is not a JSON object." }),
+        ),
+      );
+      yield* withThreadTools(
+        { ...flags, json: true },
+        Effect.fn("cli.thread.recoveryRegisterJson")(function* (tools) {
+          yield* printJson(
+            yield* tools.call(
+              "t3_thread_recovery_register",
+              request,
+              OrchestratorMcpThreadRecoveryRegisterResult,
+            ),
+          );
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
     threadStartCommand,
     threadStartJsonCommand,
+    threadRecoveryRegisterJsonCommand,
     threadSendCommand,
     threadShowCommand,
   ]),

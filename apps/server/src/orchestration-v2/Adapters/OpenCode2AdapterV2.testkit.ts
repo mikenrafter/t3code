@@ -6,6 +6,7 @@ import {
   ProviderSessionId,
   ThreadId,
   type ProviderReplayTranscript,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -343,6 +344,7 @@ export const openCode2ReplayRuntime = (
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
+    readonly providerSettings?: ServerSettings;
   },
 ) =>
   Effect.gen(function* () {
@@ -374,7 +376,11 @@ export const openCode2ReplayRuntime = (
     Effect.provide(
       Layer.mergeAll(
         options?.attachmentsDir === undefined
-          ? layerReplayHost
+          ? options?.providerSettings === undefined
+            ? layerReplayHost
+            : TestProviderHost.layer({ settings: options.providerSettings }).pipe(
+                Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              )
           : layerReplayHostWithAttachments(
               options.attachmentsDir,
               options.resolveExtractedTextPath,

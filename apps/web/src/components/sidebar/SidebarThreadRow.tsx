@@ -23,6 +23,11 @@ import {
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  recoveryChatIncidentDetails,
+  recoveryChatRowDetails,
+  type RecoveryChatIncidentDetails,
+} from "@t3tools/client-runtime/state/recovery-chats";
 import { formatWorkingDurationLabel } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -163,6 +168,27 @@ function compactSidebarTimeLabel(timestamp: string, nowMs: number, resolve: Mess
   const parts = formatRelativeTime(timestamp, nowMs, resolve);
   if (parts === null) return "";
   return parts.suffix === null ? resolve(msg("now", { $context: "relative time" })) : parts.value;
+}
+
+function SidebarRecoveryDetails(props: {
+  readonly details: RecoveryChatIncidentDetails & { readonly metadata?: string };
+}) {
+  const { metadata, reason, modelChange } = props.details;
+  return (
+    <>
+      {metadata ? (
+        <span className="mt-0.5 block wrap-anywhere text-secondary-label text-xs">{metadata}</span>
+      ) : null}
+      {reason ? (
+        <span className="mt-0.5 block wrap-anywhere text-warning-foreground text-xs">{reason}</span>
+      ) : null}
+      {modelChange ? (
+        <span className="mt-0.5 block wrap-anywhere text-warning-foreground text-xs">
+          {modelChange}
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 function PendingSyncLabel() {
@@ -619,6 +645,10 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
+  showRecoveryDetails?: boolean | undefined;
+  showRecoveryIncident?: boolean | undefined;
+  recoveryRelated?: boolean | undefined;
+  recoveryDisclosure?: ReactNode;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -900,6 +930,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const modelLabel = selectedModel
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : thread.modelSelection.model;
+  const recoveryDetails = props.showRecoveryDetails
+    ? recoveryChatRowDetails(
+        thread,
+        props.providerEntryByInstanceId.get(thread.modelSelection.instanceId)?.displayName,
+        props.projectDisplayName ?? props.project?.title,
+        messages,
+      )
+    : undefined;
+  const recoveryPresentation =
+    recoveryDetails ??
+    (props.showRecoveryIncident ? recoveryChatIncidentDetails(thread, messages) : undefined);
 
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1052,7 +1093,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
+      recoveryPresentation === undefined &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
+    props.recoveryDisclosure && "min-w-0 flex-1 rounded-e-none",
     props.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : isSelected || props.sweepAction !== null
@@ -1108,6 +1151,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
+  const rowAccessibilityLabel = recoveryPresentation
+    ? [
+        recoveryDetails?.role,
+        accessibility.label,
+        recoveryDetails?.metadata,
+        recoveryPresentation.reason,
+        recoveryPresentation.modelChange,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : accessibility.label;
 
   const title = isRenaming ? (
     <ThreadRenameInput
@@ -1122,27 +1176,29 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className={cn(
         "min-w-0 flex-1 text-start text-sm transition-opacity motion-reduce:transition-none",
         shouldRecede ? "font-normal" : "font-medium",
-        isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
-          : variant !== "slim"
-            ? cn(
-                "truncate",
-                shouldRecede
-                  ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-foreground/95"
-                    : "text-foreground",
-              )
-            : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive || isWoke || status === "input" || status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
-              ),
+        recoveryDetails
+          ? "block wrap-anywhere text-foreground"
+          : isRegeneratingTitle
+            ? "relative truncate text-muted-foreground"
+            : variant !== "slim"
+              ? cn(
+                  "truncate",
+                  shouldRecede
+                    ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
+                    : status === "failed" && !isUnread && !isWoke
+                      ? "text-foreground/95"
+                      : "text-foreground",
+                )
+              : cn(
+                  "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                  shouldRecede
+                    ? "text-secondary-label"
+                    : props.isActive || isWoke || status === "input" || status === "request"
+                      ? "text-foreground"
+                      : isUnread
+                        ? "text-muted-foreground"
+                        : "text-secondary-label/70",
+                ),
       )}
       dir={textDirection(thread.title)}
     >
@@ -1151,6 +1207,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
       ) : null}
     </span>
+  );
+  const titleWithRecoveryDetails = recoveryPresentation ? (
+    <div className="min-w-0 flex-1">
+      {recoveryDetails ? (
+        <div className="wrap-anywhere text-secondary-label text-xs">{recoveryDetails.role}</div>
+      ) : null}
+      {title}
+      <SidebarRecoveryDetails details={recoveryPresentation} />
+    </div>
+  ) : (
+    title
   );
 
   const prBadgeShape = supportsMultiplePullRequests
@@ -1372,6 +1439,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          recoveryPresentation && "[contain-intrinsic-size:auto_72px]",
+          props.recoveryDisclosure && "flex items-stretch",
+          props.recoveryRelated && "ms-3 border-s border-sidebar-border ps-2",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1385,15 +1455,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
-              aria-label={accessibility.label}
+              aria-label={rowAccessibilityLabel}
               aria-current={accessibility.current}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                multiline
-                  ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                recoveryPresentation
+                  ? "flex flex-col justify-center px-2.5 py-2"
+                  : multiline
+                    ? "flex flex-col justify-center px-2.5 py-1.5"
+                    : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -1408,8 +1480,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : (
+          <div
+            className={cn(
+              recoveryPresentation
+                ? "flex min-w-0 items-start gap-2.5"
+                : multiline
+                  ? "flex h-6 min-w-0 items-center gap-2.5"
+                  : "contents",
+            )}
+          >
+            {inFolder && recoveryDetails === undefined ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -1423,7 +1503,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               </span>
             )}
             {draftIndicator}
-            {title}
+            {titleWithRecoveryDetails}
             {multiline ? titleLineIcons : null}
             {pinIndicator}
             {hostPressureIcon}
@@ -1573,6 +1653,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {props.recoveryDisclosure}
       </li>
     );
   }
@@ -1587,6 +1668,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className={cn(
         "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
         metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        recoveryPresentation && "[contain-intrinsic-size:auto_104px]",
+        props.recoveryDisclosure && "flex items-stretch",
+        props.recoveryRelated && "ms-3 border-s border-sidebar-border ps-2",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1600,7 +1684,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
-            aria-label={accessibility.label}
+            aria-label={rowAccessibilityLabel}
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
@@ -1618,7 +1702,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         <div
           className={cn(
             "relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
-            metaLineEmpty && "h-auto",
+            (metaLineEmpty || recoveryPresentation) && "h-auto",
           )}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
@@ -1783,8 +1867,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
-          <div className="mt-1 flex min-w-0 items-center gap-1.5">
-            {title}
+          <div
+            className={cn(
+              "mt-1 flex min-w-0 items-center gap-1.5",
+              recoveryPresentation && "items-start",
+            )}
+          >
+            {titleWithRecoveryDetails}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1795,6 +1884,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      {props.recoveryDisclosure}
     </li>
   );
 });
@@ -1815,6 +1905,7 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
+  showRecoveryIncident?: boolean | undefined;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
@@ -1846,6 +1937,14 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
   });
+  const recoveryIncident = props.showRecoveryIncident
+    ? recoveryChatIncidentDetails(thread, messages)
+    : undefined;
+  const rowAccessibilityLabel = recoveryIncident
+    ? [accessibility.label, recoveryIncident.reason, recoveryIncident.modelChange]
+        .filter(Boolean)
+        .join(", ")
+    : accessibility.label;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
@@ -1944,7 +2043,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             aria-selected={props.isHighlighted}
             aria-current={accessibility.current}
             aria-describedby={`${props.resultId}-pr`}
-            aria-label={accessibility.label}
+            aria-label={rowAccessibilityLabel}
             {...dragListeners}
             onMouseMove={props.onHighlight}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
@@ -2017,6 +2116,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
+          {recoveryIncident ? <SidebarRecoveryDetails details={recoveryIncident} /> : null}
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
               match={{

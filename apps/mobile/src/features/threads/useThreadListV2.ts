@@ -65,6 +65,7 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly recoveryChatsEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -153,6 +154,9 @@ export function useThreadListV2(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        ...(input.recoveryChatsEnvironmentIds === undefined
+          ? {}
+          : { recoveryChatsEnvironmentIds: input.recoveryChatsEnvironmentIds }),
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -186,6 +190,7 @@ export function useThreadListV2(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      input.recoveryChatsEnvironmentIds,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,

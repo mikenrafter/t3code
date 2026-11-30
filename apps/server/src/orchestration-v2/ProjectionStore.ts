@@ -33,6 +33,7 @@ import type {
   OrchestrationV2ExecutionNode,
   OrchestrationV2PlanArtifact,
   OrchestrationV2PendingQuestionCard,
+  OrchestrationV2PendingSecretQuestionCard,
   OrchestrationV2PendingRuntimeRequestSummary,
   PlanId,
   OrchestrationV2ConversationMessage,
@@ -134,6 +135,12 @@ import {
   type ThreadHistoryPrefix,
 } from "./threadHistoryPaging.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import {
+  decodeRecoveryMemberships,
+  recoveryGroups,
+  selectRecoveryMemberships,
+  writeRecoveryMembership,
+} from "./RecoveryMemberships.ts";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -1112,6 +1119,8 @@ export function applyToProjection(
         ...projection,
         thread: event.payload,
       };
+    case "thread.recovery-group-registered":
+      return projection;
     case "thread.visit-recorded":
       return {
         ...projection,
@@ -1282,6 +1291,7 @@ type ShellThreadRow = {
   readonly fork_run_ids_json: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
+  readonly has_recovery_membership: number;
   readonly forked_from_run_source_thread_id: string | null;
   readonly worktree_path: string | null;
   readonly latest_run_id: string | null;
@@ -2577,6 +2587,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               });
               break;
             }
+            case "thread.recovery-group-registered":
+              if ("role" in event.payload) {
+                yield* writeRecoveryMembership(sql, event.threadId, event.payload);
+              }
+              break;
             case "thread.created":
             case "thread.archived":
             case "thread.unarchived":
@@ -3471,6 +3486,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.visit-recorded" &&
             event.type !== "thread.marked-unread" &&
             event.type !== "thread.metadata-updated" &&
+            event.type !== "thread.recovery-group-registered" &&
             event.type !== "thread.pull-request-synced" &&
             event.type !== "thread.issue-synced" &&
             event.type !== "thread.pull-request-link-updated" &&
@@ -8610,6 +8626,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT
               t.thread_id,
               t.payload_json,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_recovery_memberships membership
+                WHERE membership.thread_id = t.thread_id
+              ) AS has_recovery_membership,
               t.fork_run_ids_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
@@ -9608,6 +9628,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           questions.push({
             threadId: row.thread_id,
             requestId: request.id,
+            turnItemId: item.id,
             questions: item.questions,
             kind: request.responseCapability.type === "live" ? "blocking" : "async",
             ...(item.urgency === undefined ? {} : { urgency: item.urgency }),
@@ -9615,6 +9636,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           });
         }
         return questions;
+      },
+    );
+
+    const readPendingSecretQuestions = Effect.fn("ProjectionStore.readPendingSecretQuestions")(
+      function* (threadIds: ReadonlySet<ThreadId>) {
+        const questionsByThread = new Map<ThreadId, OrchestrationV2PendingSecretQuestionCard[]>();
+        if (threadIds.size === 0) return questionsByThread;
+        const rows = yield* sql<{
+          readonly thread_id: ThreadId;
+          readonly turn_item_id: TurnItemId;
+          readonly label: string;
+          readonly created_at: string;
+        }>`
+          SELECT thread.thread_id, secret.turn_item_id,
+            json_extract(secret.payload_json, '$.label') AS label,
+            COALESCE(json_extract(secret.payload_json, '$.startedAt'), secret.updated_at) AS created_at
+          FROM json_each(${JSON.stringify([...threadIds])}) AS target
+          CROSS JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = target.value
+          CROSS JOIN orchestration_v2_projection_turn_items AS secret
+            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            ON secret.thread_id = thread.thread_id
+          CROSS JOIN orchestration_v2_projection_runs AS run
+            ON run.run_id = secret.run_id AND run.thread_id = thread.thread_id
+          WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
+            AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+            AND secret.type = 'secret_request' AND secret.status = 'waiting'
+            AND json_extract(secret.payload_json, '$.secretStatus') = 'pending'
+          ORDER BY created_at ASC, secret.turn_item_id ASC
+        `;
+        for (const row of rows) {
+          const cards = questionsByThread.get(row.thread_id) ?? [];
+          cards.push({
+            turnItemId: row.turn_item_id,
+            label: row.label,
+            kind: "blocking",
+            createdAt: DateTime.makeUnsafe(row.created_at),
+          });
+          questionsByThread.set(row.thread_id, cards);
+        }
+        return questionsByThread;
       },
     );
 
@@ -9665,6 +9726,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         providerThreadRows,
         pendingTurnItemRows,
         pendingQuestionRows,
+        secretQuestionsByThread,
+        recoveryMembershipRows,
       ] = yield* Effect.all([
         readForThreadIds(selectShellRunRows, forkSourceIds),
         readForThreadIds(selectShellRunItemCounts, forkSourceIds),
@@ -9687,6 +9750,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         ),
         readPendingQuestionRows(targetThreadIds),
+        readPendingSecretQuestions(targetThreadIds),
+        selectRecoveryMemberships(
+          sql,
+          targetThreadRows.flatMap((row) =>
+            row.has_recovery_membership === 0 ? [] : [ThreadId.make(row.thread_id)],
+          ),
+        ),
       ]);
       return {
         targetThreadIds,
@@ -9698,6 +9768,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         providerThreadRows,
         pendingTurnItemRows,
         pendingQuestionRows,
+        secretQuestionsByThread,
+        recoveryMembershipRows,
       };
     });
 
@@ -9711,6 +9783,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       providerThreadRows,
       pendingTurnItemRows,
       pendingQuestionRows,
+      secretQuestionsByThread,
+      recoveryMembershipRows,
     }: Effect.Success<ReturnType<typeof readShellSnapshotRows>>) {
       const { runsByThreadId, itemCountsByThreadId } = runMapsByThreadId({
         runRows,
@@ -9730,6 +9804,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }),
       );
       const statesByThreadId = new Map(states.map((state) => [state.thread.id, state]));
+      const recoveryGroupsByThread = recoveryGroups(
+        yield* decodeRecoveryMemberships(recoveryMembershipRows),
+      );
 
       const questionsByThread = new Map<ThreadId, OrchestrationV2PendingQuestionCard[]>();
       for (const { threadId, ...card } of yield* decodePendingQuestionRows(pendingQuestionRows)) {
@@ -9741,6 +9818,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .filter((state) => targetThreadIds.has(state.thread.id))
         .map((state) => {
           const questions = questionsByThread.get(state.thread.id);
+          const secretQuestions = secretQuestionsByThread.get(state.thread.id);
+          const recoveryGroup = recoveryGroupsByThread.get(state.thread.id);
           return {
             ...shellFromState({
               state,
@@ -9750,6 +9829,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }),
             }),
             ...(questions === undefined ? {} : { pendingQuestions: questions }),
+            ...(secretQuestions === undefined ? {} : { pendingSecretQuestions: secretQuestions }),
+            ...(recoveryGroup === undefined ? {} : { recoveryGroup }),
           };
         });
 
@@ -10209,7 +10290,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 pending.push(ThreadId.make(row.forked_from_run_source_thread_id));
               }
             }
-            if (!rowsByThreadId.has(threadId)) {
+            const target = rowsByThreadId.get(threadId);
+            if (target === undefined) {
               return null;
             }
 
@@ -10262,8 +10344,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (state === undefined) {
               return null;
             }
-            const rows = yield* readPendingQuestionRows(new Set([threadId]));
+            const targetThreadIds = new Set([threadId]);
+            const [rows, secretQuestionsByThread, recoveryMembershipRows] = yield* Effect.all([
+              readPendingQuestionRows(targetThreadIds),
+              readPendingSecretQuestions(targetThreadIds),
+              selectRecoveryMemberships(sql, target.has_recovery_membership === 0 ? [] : [threadId]),
+            ]);
             const questions = yield* decodePendingQuestionRows(rows);
+            const secretQuestions = secretQuestionsByThread.get(threadId);
+            const recoveryGroup = recoveryGroups(
+              yield* decodeRecoveryMemberships(recoveryMembershipRows),
+            ).get(threadId);
             return {
               ...shellFromState({
                 state,
@@ -10274,6 +10365,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : {
                     pendingQuestions: questions.map(({ threadId: _threadId, ...card }) => card),
                   }),
+              ...(secretQuestions === undefined ? {} : { pendingSecretQuestions: secretQuestions }),
+              ...(recoveryGroup === undefined ? {} : { recoveryGroup }),
             };
           }),
         )

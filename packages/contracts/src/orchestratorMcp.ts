@@ -39,6 +39,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2RecoveryIncident,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -570,6 +571,17 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
+
+export const OrchestratorMcpThreadRecoveryRegisterInput = Schema.Struct({
+  originalThreadId: ThreadId,
+  cyberThreadId: ThreadId,
+  continuationThreadId: Schema.optionalKey(ThreadId),
+  incident: Schema.optionalKey(OrchestrationV2RecoveryIncident),
+});
+
+export const OrchestratorMcpThreadRecoveryRegisterResult = Schema.Struct({
+  registered: Schema.Literal(true),
+});
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,

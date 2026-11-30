@@ -1,6 +1,7 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
+import { CheckIcon } from "lucide-react";
 import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -26,6 +27,7 @@ interface PendingUserInputPanelProps {
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
+  onClose?: (() => void) | undefined;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
 
@@ -39,6 +41,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   questionIndex,
   onToggleOption,
   onAdvance,
+  onClose,
   onDismiss,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
@@ -57,6 +60,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
+      onClose={onClose}
       onDismiss={onDismiss}
     />
   );
@@ -72,6 +76,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex,
   onToggleOption,
   onAdvance,
+  onClose,
   onDismiss,
 }: {
   prompt: PendingUserInput;
@@ -83,11 +88,19 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
+  onClose?: (() => void) | undefined;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
   // Message-mode requests remain answerable after their provider turn ends.
   const canRespond = prompt.responseCapability !== "not_resumable";
+  const hasStatedDefaults =
+    prompt.dismissible &&
+    prompt.questions.length > 0 &&
+    prompt.questions.every((question) => Boolean(question.default?.trim()));
+  const dismissLabel = hasStatedDefaults
+    ? gt("Accept default")
+    : gt("Dismiss question without answering");
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const advance = useStableCallback(onAdvance);
@@ -239,12 +252,32 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               {questionIndex + 1}/{prompt.questions.length}
             </ComposerBanner.Count>
           ) : null}
+          {onClose ? (
+            <span
+              role="button"
+              tabIndex={0}
+              className="rounded px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+              }}
+            >
+              {gt("Close")}
+            </span>
+          ) : null}
           <ComposerBanner.ToggleIcon expanded={!isCollapsed} />
           {prompt.dismissible ? (
             <ComposerBanner.Dismiss
               render={<span role="button" tabIndex={0} />}
-              aria-label={gt("Dismiss question without answering")}
-              title={gt("Dismiss question without answering")}
+              aria-label={dismissLabel}
+              title={dismissLabel}
               disabled={isResponding}
               data-pending-user-input-dismiss
               onClick={(event) => {
@@ -258,7 +291,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 event.stopPropagation();
                 onDismiss(prompt.requestId);
               }}
-            />
+            >
+              {hasStatedDefaults ? <CheckIcon className="size-3.5" /> : undefined}
+            </ComposerBanner.Dismiss>
           ) : null}
         </ComposerBanner.Actions>
       </CollapsibleTrigger>

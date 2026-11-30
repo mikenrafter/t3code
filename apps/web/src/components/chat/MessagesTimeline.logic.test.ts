@@ -40,6 +40,7 @@ import {
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
 import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
+import { prepareQuestionTimeline } from "./questionInbox";
 
 describe("resolveTimelineMinimapHitStrip", () => {
   it.each([
@@ -320,6 +321,62 @@ describe("deriveMessagesTimelineRows", () => {
       toolSurface: "computer",
       toolSource: { key: "computer-use", kind: "computer" },
     });
+  });
+
+  // why: a pending request can have more than one turn item after retries.
+  // catches: selects the last item by request id even when the shell has an exact turn item id.
+  it("keeps only the exact pending question visible in Zen mode", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const requestId = RuntimeRequestId.make("retried-question");
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: ["current-question", "stale-question"].map((name, position) => {
+        const id = TurnItemId.make(name);
+        return {
+          ...source,
+          position,
+          sourceItemId: id,
+          item: {
+            ...source.item,
+            id,
+            type: "user_input_request",
+            requestId,
+            providerThreadId: null,
+            providerTurnId: null,
+            status: "waiting",
+            questions: [{ id: "stage", header: "Stage", question: "Which stage?", options: [] }],
+          },
+        };
+      }),
+      optimisticMessages: [],
+    });
+    const active = {
+      target: { type: "question", requestId, turnItemId: TurnItemId.make("current-question") },
+      label: "Which stage?",
+      urgency: "blocking",
+      createdAt: DateTime.makeUnsafe(fixture.time(0)),
+    } as const;
+    const options = {
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    } as const;
+    const exact = deriveMessagesTimelineRows({
+      ...options,
+      timelineEntries: prepareQuestionTimeline(entries, [active]).entries,
+    });
+    expect(exact.map(({ id, kind }) => ({ id, kind }))).toEqual([
+      { id: "current-question", kind: "event" },
+    ]);
+
+    const legacy = deriveMessagesTimelineRows({
+      ...options,
+      timelineEntries: prepareQuestionTimeline(entries, [
+        { ...active, target: { type: "question", requestId } },
+      ]).entries,
+    });
+    expect(legacy.map(({ id }) => id)).toEqual(["stale-question"]);
   });
 
   it.each(["waiting", "completed"] as const)(

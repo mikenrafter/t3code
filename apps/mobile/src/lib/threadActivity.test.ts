@@ -30,6 +30,13 @@ import {
   type ThreadFeedLatestRun,
 } from "./threadActivity";
 
+import {
+  finishThreadJump,
+  pendingThreadJump,
+  requestThreadQuestionJump,
+  threadQuestionMatches,
+} from "../features/threads/threadMessageJump";
+
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
 const runId = RunId.make("run-1");
@@ -448,6 +455,44 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  // why: an initial history page may contain a sibling question while the selected row is still loading.
+  // catches: jumping to a sibling or clearing the selected jump while another thread loads.
+  // reaches: when the first page lacks the selected question, the exact target survives until its own row arrives.
+  it("keeps an exact question jump pending through history loading", () => {
+    const scope = "environment-a/thread-a";
+    const siblingScope = "environment-b/thread-a";
+    const itemId = TurnItemId.make("question-selected");
+    const requestId = RuntimeRequestId.make("question-reused-by-provider");
+    const selected = { kind: "question", requestId, turnItemId: itemId } as const;
+    const question = (id: string, run: string, ordinal: number) =>
+      projected({
+        ...base(id, "2026-06-20T00:00:01.000Z", ordinal),
+        type: "user_input_request",
+        runId: RunId.make(run),
+        status: "waiting",
+        requestId,
+        questions: [],
+      }, ordinal);
+    const sibling = question("question-sibling", "run-2", 1);
+    const target = question(itemId, "run-1", 0);
+
+    requestThreadQuestionJump(scope, selected);
+    try {
+      expect(buildThreadFeed([sibling]).find((entry) => threadQuestionMatches(entry, selected)))
+        .toBeUndefined();
+      finishThreadJump(siblingScope, selected);
+      expect(pendingThreadJump(scope)).toBe(selected);
+      const row = buildThreadFeed([target, sibling]).find((entry) =>
+        threadQuestionMatches(entry, selected),
+      );
+      expect(row).toMatchObject({ activities: [{ projectedItem: { item: { id: itemId } } }] });
+      finishThreadJump(scope, selected);
+      expect(pendingThreadJump(scope)).toBeNull();
+    } finally {
+      finishThreadJump(scope, selected);
+    }
+  });
+
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {

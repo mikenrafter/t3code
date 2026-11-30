@@ -1627,12 +1627,22 @@ export const OrchestrationV2QuestionUrgency = Schema.Literals(["blocking", "wait
 
 export const OrchestrationV2PendingQuestionCard = Schema.Struct({
   requestId: RuntimeRequestId,
+  turnItemId: Schema.optional(TurnItemId),
   questions: Schema.Array(OrchestrationV2UserInputQuestion),
   kind: Schema.Literals(["blocking", "async"]),
   urgency: Schema.optional(OrchestrationV2QuestionUrgency),
   createdAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2PendingQuestionCard = typeof OrchestrationV2PendingQuestionCard.Type;
+
+export const OrchestrationV2PendingSecretQuestionCard = Schema.Struct({
+  turnItemId: TurnItemId,
+  label: TrimmedNonEmptyString,
+  kind: Schema.Literals(["blocking", "async"]),
+  createdAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2PendingSecretQuestionCard =
+  typeof OrchestrationV2PendingSecretQuestionCard.Type;
 
 export interface OrchestrationV2PendingQuestion extends OrchestrationV2PendingQuestionCard {
   readonly environmentId: EnvironmentId;
@@ -2243,6 +2253,72 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
+const recoveryReasonMaxCharacters = 320;
+const recoveryIncidentReason = TrimmedNonEmptyString.check(
+  Schema.makeFilter(
+    (reason) =>
+      reason.length <= recoveryReasonMaxCharacters * 2 &&
+      Array.from(reason).length <= recoveryReasonMaxCharacters,
+    {
+      expected: `at most ${recoveryReasonMaxCharacters} characters`,
+      toJsonSchema: () => [{ maxLength: recoveryReasonMaxCharacters }, true],
+    },
+  ),
+);
+
+export const OrchestrationV2RecoveryIncident = Schema.Struct({
+  sourceRunId: RunId,
+  evidenceTurnItemId: Schema.optionalKey(TurnItemId),
+  scope: Schema.Literals(["detail", "response", "request", "session", "unspecified"]),
+  outcome: Schema.Literals(["flagged", "stopped", "model-downgraded"]),
+  modelBefore: Schema.optionalKey(ModelSelection),
+  modelAfter: Schema.optionalKey(ModelSelection),
+  reason: Schema.optionalKey(recoveryIncidentReason),
+});
+export type OrchestrationV2RecoveryIncident = typeof OrchestrationV2RecoveryIncident.Type;
+
+const OrchestrationV2RecoveryOriginal = Schema.Struct({
+  originalThreadId: ThreadId,
+  role: Schema.Literal("original"),
+  incident: Schema.optionalKey(OrchestrationV2RecoveryIncident),
+});
+export const OrchestrationV2RecoveryMembership = Schema.Union([
+  OrchestrationV2RecoveryOriginal,
+  Schema.Struct({
+    originalThreadId: ThreadId,
+    role: Schema.Literals(["cyber", "continuation"]),
+  }),
+]);
+export type OrchestrationV2RecoveryMembership = typeof OrchestrationV2RecoveryMembership.Type;
+const OrchestrationV2RecoveryGroupChange = Schema.Union([
+  OrchestrationV2RecoveryMembership,
+  Schema.Struct({ refresh: Schema.Literal(true) }),
+]);
+
+const OrchestrationV2RecoveryChain = Schema.Struct({
+  rootThreadId: ThreadId,
+  episodeDepth: NonNegativeInt,
+  latestContinuationThreadId: Schema.optionalKey(ThreadId),
+});
+export const OrchestrationV2RecoveryGroup = Schema.Union([
+  Schema.Struct({
+    ...OrchestrationV2RecoveryOriginal.fields,
+    chain: Schema.optionalKey(OrchestrationV2RecoveryChain),
+  }),
+  Schema.Struct({
+    originalThreadId: ThreadId,
+    role: Schema.Literal("cyber"),
+    chain: Schema.optionalKey(OrchestrationV2RecoveryChain),
+  }),
+  Schema.Struct({
+    originalThreadId: ThreadId,
+    role: Schema.Literal("continuation"),
+    chain: Schema.optionalKey(OrchestrationV2RecoveryChain),
+    incident: Schema.optionalKey(OrchestrationV2RecoveryIncident),
+  }),
+]);
+export type OrchestrationV2RecoveryGroup = typeof OrchestrationV2RecoveryGroup.Type;
+
 export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2283,6 +2359,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.pull-request-link-updated"),
     payload: ThreadPullRequestLink,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.recovery-group-registered"),
+    payload: OrchestrationV2RecoveryGroupChange,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2467,6 +2548,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
   workQueue: Schema.optional(OrchestrationV2WorkQueue),
+  recoveryGroup: Schema.optionalKey(OrchestrationV2RecoveryGroup),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -2509,6 +2591,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
   pendingQuestions: Schema.optional(Schema.Array(OrchestrationV2PendingQuestionCard)),
+  pendingSecretQuestions: Schema.optional(Schema.Array(OrchestrationV2PendingSecretQuestionCard)),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
@@ -3176,6 +3259,14 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
       })),
     ),
   ),
+  pendingSecretQuestions: Schema.optional(
+    Schema.Array(
+      OrchestrationV2PendingSecretQuestionCard.mapFields((fields) => ({
+        ...fields,
+        createdAt: Schema.DateTimeUtcFromString,
+      })),
+    ),
+  ),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
@@ -3263,6 +3354,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("thread.pull-request-link-updated"),
     payload: ThreadPullRequestLink,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.recovery-group-registered"),
+    payload: OrchestrationV2RecoveryGroupChange,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
@@ -3928,6 +4024,14 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.recovery.register"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    cyberThreadId: ThreadId,
+    continuationThreadId: Schema.optionalKey(ThreadId),
+    incident: Schema.optionalKey(OrchestrationV2RecoveryIncident),
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.ask-async"),
     commandId: CommandId,

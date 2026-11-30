@@ -6,7 +6,44 @@ import type {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { RuntimeRequestId as makeRuntimeRequestId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { ThreadQuestionTarget } from "../threads/threadMessageJump";
 import * as DateTime from "effect/DateTime";
+
+export type MobileInboxQuestion = OrchestrationV2PendingQuestion & {
+  readonly secret?: true;
+};
+
+export function inboxQuestionsForThread(thread: EnvironmentThreadShell): MobileInboxQuestion[] {
+  const context = {
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+    threadTitle: thread.title,
+  };
+  return [
+    ...(thread.source.pendingQuestions ?? []).map((question) => ({ ...question, ...context })),
+    ...(thread.source.pendingSecretQuestions ?? []).map((question) => ({
+      ...context,
+      turnItemId: question.turnItemId,
+      requestId: makeRuntimeRequestId.make(question.turnItemId),
+      kind: question.kind,
+      createdAt: question.createdAt,
+      secret: true as const,
+      questions: [{ id: question.turnItemId, header: question.label, question: question.label, options: [] }],
+    })),
+  ];
+}
+
+export function inboxQuestionTarget(question: MobileInboxQuestion): ThreadQuestionTarget {
+  return question.secret && question.turnItemId !== undefined
+    ? { kind: "secret", turnItemId: question.turnItemId }
+    : {
+        kind: "question",
+        requestId: question.requestId,
+        ...(question.turnItemId === undefined ? {} : { turnItemId: question.turnItemId }),
+      };
+}
 
 interface QuestionResponseTarget {
   readonly environmentId: EnvironmentId;

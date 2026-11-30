@@ -8,6 +8,7 @@ import {
   ChatFileAttachment,
   ChatImageAttachment,
   CheckpointId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -344,6 +345,7 @@ const resumed = (
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
+    readonly questionInboxEnabled?: boolean;
     readonly onPrompt?: (input: unknown) => void;
   },
 ) =>
@@ -382,6 +384,14 @@ const resumed = (
         ...(options?.borrowers === undefined ? {} : { borrowers: options.borrowers }),
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
+        ...(options?.questionInboxEnabled === undefined
+          ? {}
+          : {
+              providerSettings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                questionInboxEnabled: options.questionInboxEnabled,
+              },
+            }),
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.processExit === undefined ? {} : { processExit: options.processExit }),
         ...(options?.beforeResponse === undefined
@@ -5938,7 +5948,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           add,
           reply("mcp.add", null),
-          ...turn,
+          ...turn.slice(0, 2),
+          event("form.created", { form: colorForm }),
+          out("session.form.cancel", {
+            sessionID: SESSION,
+            formID: colorForm.id,
+            message:
+              "The T3 Code Question Inbox Lab disables this question tool. Call T3 Code's `ask_async` tool to ask the user.",
+          }),
+          reply("session.form.cancel", null),
+          ...turn.slice(2),
           add,
           reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
           out("session.instructions.entry.put", {
@@ -5951,7 +5970,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("mcp.remove", { server, "location[directory]": WORK }),
           reply("mcp.remove", null),
         ],
-        { onPrompt: (input) => prompts.push(input) },
+        { onPrompt: (input) => prompts.push(input), questionInboxEnabled: true },
       );
       for (let index = 0; index < 2; index++) {
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);

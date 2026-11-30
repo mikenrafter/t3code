@@ -40,6 +40,13 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import {
+  finishQuestionJump,
+  questionJumpForThread,
+  requestQuestionJump,
+  useQuestionJump,
+  type InboxQuestion,
+} from "./questionInbox";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -260,6 +267,109 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
+
+describe("pending question navigation", () => {
+  // why: an older request outside the loaded history must retain its identity through paging and virtualization.
+  // catches: jumps to the visible sibling, opens a form on landing, or clears the target while loading.
+  it("lands on a paged password request and opens a different offscreen request only on click", async () => {
+    setup();
+    const base = baseProps();
+    const threadId = ThreadId.make("thread-1");
+    const threadRef = { environmentId: ENVIRONMENT_ID, threadId };
+    const createdAt = DateTime.makeUnsafe(CREATED_AT);
+    const oldQuestion: InboxQuestion = {
+      target: { type: "secret", turnItemId: TurnItemId.make("older-password") },
+      label: "Authorize the original migration",
+      urgency: "blocking",
+      createdAt,
+    };
+    const newQuestion: InboxQuestion = {
+      target: { type: "secret", turnItemId: TurnItemId.make("newer-password") },
+      label: "Authorize the follow-up migration",
+      urgency: "blocking",
+      createdAt,
+    };
+    const secretEntry = (id: string, label: string): Entry => ({
+      kind: "event",
+      id,
+      createdAt: CREATED_AT,
+      projectedItem: v2Item("secret_request", {
+        id,
+        label,
+        reason: "Authorize this operation securely.",
+        secretStatus: "pending",
+      }),
+    });
+    const older = secretEntry("older-password", oldQuestion.label);
+    const newer = secretEntry("newer-password", newQuestion.label);
+    const newerHistory = [
+      ...Array.from({ length: 40 }, (_, index) =>
+        message("Text between requests. ".repeat(50), {}, `between-${index}`),
+      ),
+      newer,
+    ];
+    const jump = { threadRef, target: oldQuestion.target };
+    const onLoadEarlier = vi.fn();
+    const history = { hasMoreHistory: true, loading: false, error: null, onLoadEarlier };
+    function Timeline({
+      environmentId,
+      loaded,
+    }: {
+      environmentId: EnvironmentId;
+      loaded: boolean;
+    }) {
+      const sidebarQuestionJump = useQuestionJump((state) =>
+        questionJumpForThread(state.pending, { environmentId, threadId }),
+      );
+      return (
+        <MessagesTimeline
+          {...base}
+          routeThreadKey={`${environmentId}:${threadId}`}
+          timelineEntries={loaded ? [older, ...newerHistory] : newerHistory}
+          liveFollowEnabled={false}
+          historyControls={loaded ? undefined : history}
+          inboxQuestions={[oldQuestion, newQuestion]}
+          sidebarQuestionJump={sidebarQuestionJump}
+        />
+      );
+    }
+    await using screen = await renderElement(
+      <Timeline environmentId={EnvironmentId.make("other-environment")} loaded={false} />,
+    );
+    using _pendingJump = { [Symbol.dispose]: () => finishQuestionJump(jump) };
+    await act(() => requestQuestionJump(jump));
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    await screen.rerender(<Timeline environmentId={ENVIRONMENT_ID} loaded={false} />);
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledExactlyOnceWith("older-password"));
+    await screen.rerender(<Timeline environmentId={ENVIRONMENT_ID} loaded />);
+
+    const expectLanded = (id: string) => {
+      const card = document.activeElement!;
+      expect(card.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId).toBe(id);
+      const viewport = base.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+      const bounds = card.getBoundingClientRect();
+      expect(bounds.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(bounds.bottom).toBeLessThanOrEqual(viewport.bottom);
+    };
+    await vi.waitFor(() => expectLanded("older-password"));
+    expect(screen.container.querySelector("input[type=password]")).toBeNull();
+
+    await userEvent.click(page.getByRole("button", { name: /1 pending question outside view/ }));
+    await userEvent.click(page.getByRole("button", { name: /Authorize the follow-up migration Below/ }));
+    await vi.waitFor(() => expectLanded("newer-password"));
+    expect(screen.container.querySelector("input[type=password]")).toBeNull();
+
+    await click(screen.button(/Authorize the follow-up migration/));
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector(
+          '[data-timeline-row-id="newer-password"] input[type=password]',
+        ),
+      ).toBeInstanceOf(HTMLInputElement),
+    );
+  });
+});
 
 describe("MessagesTimeline work rows", () => {
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {

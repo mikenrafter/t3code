@@ -60,7 +60,7 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import type { RuntimeRequestId, UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -321,6 +321,13 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
+import {
+  NO_INBOX_QUESTIONS,
+  finishQuestionJump,
+  questionJumpForThread,
+  threadInboxQuestions,
+  useQuestionJump,
+} from "./chat/questionInbox";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -605,6 +612,7 @@ export default function ChatView(props: ChatViewProps) {
     }
     return {
       hasMoreHistory: serverThreadHistory.hasMoreHistory,
+      cursor: serverThreadHistory.historyCursor,
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
       onLoadEarlier: (throughEntryId) => {
@@ -629,6 +637,22 @@ export default function ChatView(props: ChatViewProps) {
     return ids;
   })();
   const settings = useEnvironmentSettings(environmentId);
+  const questionInboxEnabled = routeKind === "server" && settings.questionInboxEnabled;
+  const inboxQuestions = questionInboxEnabled
+    ? threadInboxQuestions(serverThreadShell)
+    : NO_INBOX_QUESTIONS;
+  const sidebarQuestionJump = useQuestionJump((state) =>
+    questionInboxEnabled && !embedded ? questionJumpForThread(state.pending, routeThreadRef) : null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retires an abandoned sidebar jump when its owning thread view leaves
+  useEffect(() => {
+    if (embedded || !questionInboxEnabled) return;
+    return () => {
+      const current = useQuestionJump.getState().pending;
+      const owned = questionJumpForThread(current, scopeThreadRef(environmentId, threadId));
+      if (owned) finishQuestionJump(owned);
+    };
+  }, [embedded, environmentId, questionInboxEnabled, threadId]);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
@@ -1488,6 +1512,8 @@ export default function ChatView(props: ChatViewProps) {
   const {
     pendingApprovals,
     pendingUserInputs,
+    selectPendingUserInput,
+    closeSelectedUserInput,
     activePendingApproval,
     activePendingUserInput,
     activePendingIsResponding,
@@ -1504,6 +1530,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadId,
     serverProjection,
     supportsQuestionAttachments,
+    questionInboxEnabled,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
@@ -2002,6 +2029,9 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const openTimelineQuestion = useStableCallback((requestId: RuntimeRequestId) => {
+    if (selectPendingUserInput(requestId)) scheduleComposerFocusStable();
+  });
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -3688,6 +3718,9 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  inboxQuestions={inboxQuestions}
+                  sidebarQuestionJump={sidebarQuestionJump}
+                  onOpenQuestion={openTimelineQuestion}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4023,6 +4056,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onAdvanceActivePendingUserInput={
                                   onAdvanceActivePendingUserInputStable
                                 }
+                                onCloseSelectedUserInput={closeSelectedUserInput}
                                 onDismissActivePendingUserInput={onDismissUserInputStable}
                                 onPreviousActivePendingUserInputQuestion={
                                   onPreviousActivePendingUserInputQuestionStable

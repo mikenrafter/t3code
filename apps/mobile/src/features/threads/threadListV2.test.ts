@@ -1029,6 +1029,61 @@ describe("buildThreadListV2ListItems", () => {
     });
     expect(threadJumpTarget(items, "thread.jump.4")).toBeNull();
   });
+
+  // why: a closed shelf must still supply recovery members for another row's disclosure.
+  // catches: M-841 discard recovery rows as soon as their shelf closes, or render ordinary hidden rows as recovery candidates.
+  // reaches: the collapsed Snoozed shelf has both a recovery router and an unrelated row.
+  it("retains collapsed recovery candidates with their ordinary shelf variants", () => {
+    const originalThreadId = ThreadId.make("original");
+    const snoozed = {
+      snoozedAt: DateTime.makeUnsafe(NOW),
+      snoozedUntil: DateTime.makeUnsafe("2026-06-03T09:00:00.000Z"),
+    };
+    const router = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        id: ThreadId.make("router"),
+        recoveryGroup: { originalThreadId, role: "cyber" },
+        ...snoozed,
+      }),
+    );
+    const unrelated = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        id: ThreadId.make("unrelated"),
+        ...snoozed,
+      }),
+    );
+    const layout = (snoozedShelfExpanded: boolean) =>
+      buildThreadListV2Items({
+        threads: [router, unrelated],
+        environmentId,
+        searchQuery: "",
+        now: NOW,
+        snoozedShelfExpanded,
+        recoveryChatsEnvironmentIds: new Set([environmentId]),
+      });
+
+    expect(layout(false).snoozedCount).toBe(2);
+    expect(
+      layout(false).items.map(({ thread, variant, snoozed, hiddenByShelf }) => [
+        thread.id,
+        variant,
+        snoozed,
+        hiddenByShelf,
+      ]),
+    ).toEqual([["router", "slim", true, true]]);
+    expect(
+      layout(true).items.map(({ thread, variant, hiddenByShelf }) => [
+        thread.id,
+        variant,
+        hiddenByShelf,
+      ]),
+    ).toEqual([
+      ["router", "slim", undefined],
+      ["unrelated", "slim", undefined],
+    ]);
+  });
 });
 
 describe("pending mobile thread moves", () => {
