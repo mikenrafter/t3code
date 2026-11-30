@@ -35,6 +35,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadProjectionJson,
   OrchestrationV2ThreadShellJson,
   OrchestrationV2ThreadStreamItem,
@@ -15329,8 +15330,11 @@ it.effect.each(["blocking", "waiting", "default"] as const)(
           assert.isNotNull(writes[0]?.commandId);
           const itemWrite = writes.find(({ event }) => event.type === "turn-item.updated");
           assert.isDefined(itemWrite);
-          const replay = yield* Schema.encodeEffect(OrchestrationV2ThreadStreamItem)(
+          const encodedReplay = yield* Schema.encodeEffect(OrchestrationV2ThreadStreamItem)(
             threadStreamEventItem(projectStoredEventForWire(itemWrite!)),
+          );
+          const replay = yield* Schema.decodeUnknownEffect(OrchestrationV2ThreadStreamItem)(
+            encodedReplay,
           );
           assert.deepInclude(replay.kind === "event" ? replay.event.payload : undefined, {
             requestId: opened.requestId,
@@ -15343,6 +15347,20 @@ it.effect.each(["blocking", "waiting", "default"] as const)(
           const entry = shell?.pendingQuestions?.[0];
           assert.deepInclude(entry, { requestId: opened.requestId, kind: "async", urgency });
           assert.equal(entry?.questions[0]?.default, "Android");
+          const liveShell = yield* Schema.encodeEffect(OrchestrationV2ShellStreamItem)(
+            shellStreamItemFromThreadShell({
+              stored: itemWrite!,
+              shell: yield* orchestrator.getThreadShell(asking),
+            }),
+          );
+          assert.deepInclude(
+            liveShell.kind === "thread.updated"
+              ? liveShell.thread.pendingQuestions?.find(
+                  ({ requestId }) => requestId === opened.requestId,
+                )
+              : undefined,
+            { requestId: opened.requestId, kind: "async", urgency },
+          );
 
           yield* sink.write({
             events: [
