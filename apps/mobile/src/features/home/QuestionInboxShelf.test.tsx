@@ -18,6 +18,7 @@ vi.mock("react-native", () => {
   return {
     KeyboardAvoidingView: Container,
     Modal: Container,
+    ScrollView: Container,
     Pressable: ({
       accessibilityLabel,
       accessibilityRole,
@@ -38,6 +39,9 @@ vi.mock("react-native", () => {
     useWindowDimensions: () => ({ height: 800, width: 400, fontScale: 1 }),
   };
 });
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
 vi.mock("react-native-reanimated", () => ({
   default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
   cancelAnimation: () => {},

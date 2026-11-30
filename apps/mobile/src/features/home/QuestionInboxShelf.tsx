@@ -15,13 +15,15 @@ import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
+  KeyboardAvoidingView as NativeKeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   useWindowDimensions,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
 import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -56,6 +58,13 @@ interface ShelfEntry {
   readonly question: MobileInboxQuestion;
   readonly openInThread?: boolean;
 }
+
+const androidAnswerSheet = Platform.OS === "android";
+// The keyboard controller disables native resize for Android modals.
+const AnswerSheetKeyboardView = androidAnswerSheet
+  ? KeyboardAvoidingView
+  : NativeKeyboardAvoidingView;
+const AnswerSheetContent = androidAnswerSheet ? ScrollView : View;
 
 function questionKey({ question }: ShelfEntry): string {
   return JSON.stringify([question.environmentId, question.threadId, question.requestId]);
@@ -165,77 +174,88 @@ export function AnswerSheet(props: {
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={props.onClose}>
-      <KeyboardAvoidingView
+      <AnswerSheetKeyboardView
+        {...(androidAnswerSheet ? { automaticOffset: true } : {})}
         className="flex-1 justify-end"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
       >
         <Pressable
           className="absolute inset-0 bg-black/50"
           accessibilityLabel={gt("Close")}
           onPress={props.onClose}
         />
-        <View
-          className="gap-3 rounded-t-3xl bg-card px-4 pt-4"
-          style={{ paddingBottom: sheetBottomInset + 20 }}
+        <AnswerSheetContent
+          {...(androidAnswerSheet
+            ? {
+                className: "shrink grow-0",
+                keyboardShouldPersistTaps: "handled",
+                nestedScrollEnabled: true,
+              }
+            : {})}
         >
-          <View className="h-1 w-8 self-center rounded-full bg-border" />
-          <View className="flex-row items-center justify-between gap-2">
-            <Text
-              className="min-w-0 flex-1 font-sans text-base font-bold text-foreground"
-              numberOfLines={1}
-            >
-              {question.threadTitle}
-            </Text>
-            <Text numberOfLines={1} className="shrink-0 font-sans text-xs text-foreground-muted">
-              {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
-            </Text>
+          <View
+            className="gap-3 rounded-t-3xl bg-card px-4 pt-4"
+            style={{ paddingBottom: sheetBottomInset + 20 }}
+          >
+            <View className="h-1 w-8 self-center rounded-full bg-border" />
+            <View className="flex-row items-center justify-between gap-2">
+              <Text
+                className="min-w-0 flex-1 font-sans text-base font-bold text-foreground"
+                numberOfLines={1}
+              >
+                {question.threadTitle}
+              </Text>
+              <Text numberOfLines={1} className="shrink-0 font-sans text-xs text-foreground-muted">
+                {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
+              </Text>
+            </View>
+            {!resolved && contextLine ? (
+              <Text numberOfLines={2} className="font-sans text-xs italic text-foreground-muted">
+                {contextLine}
+              </Text>
+            ) : null}
+            {resolved ? (
+              <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-foreground">
+                {gt("This question has already been answered or closed.")}
+              </Text>
+            ) : (
+              <PendingUserInputCard
+                environmentId={question.environmentId}
+                threadId={question.threadId}
+                workspaceRoot={thread.worktreePath}
+                canOperateThread={canOperateThread}
+                pendingUserInput={pendingQuestion}
+                maxHeight={maxHeight}
+                collapsed={false}
+                onToggleCollapsed={props.onClose}
+                onOpenThread={props.onOpenThread}
+                cardProgress={cardProgress}
+                cardCoverage={cardCoverage}
+                drafts={actions.activePendingUserInputDrafts}
+                answers={actions.activePendingUserInputAnswers}
+                respondingUserInputId={actions.respondingUserInputId}
+                onSelectOption={actions.onSelectUserInputOption}
+                onChangeCustomAnswer={actions.onChangeUserInputCustomAnswer}
+                onSubmit={submit}
+                onDismiss={dismiss}
+              />
+            )}
+            {!resolved && (status === "failed" || status === "dismiss-failed") ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                className="font-sans text-sm text-danger-foreground"
+              >
+                {status === "failed"
+                  ? gt("Could not submit the answer. Try again.")
+                  : gt("Try again.")}
+              </Text>
+            ) : null}
+            {resolved ? (
+              <Button label={gt("Open thread")} tone="secondary" onPress={props.onOpenThread} />
+            ) : null}
           </View>
-          {!resolved && contextLine ? (
-            <Text numberOfLines={2} className="font-sans text-xs italic text-foreground-muted">
-              {contextLine}
-            </Text>
-          ) : null}
-          {resolved ? (
-            <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-foreground">
-              {gt("This question has already been answered or closed.")}
-            </Text>
-          ) : (
-            <PendingUserInputCard
-              environmentId={question.environmentId}
-              threadId={question.threadId}
-              workspaceRoot={thread.worktreePath}
-              canOperateThread={canOperateThread}
-              pendingUserInput={pendingQuestion}
-              maxHeight={maxHeight}
-              collapsed={false}
-              onToggleCollapsed={props.onClose}
-              onOpenThread={props.onOpenThread}
-              cardProgress={cardProgress}
-              cardCoverage={cardCoverage}
-              drafts={actions.activePendingUserInputDrafts}
-              answers={actions.activePendingUserInputAnswers}
-              respondingUserInputId={actions.respondingUserInputId}
-              onSelectOption={actions.onSelectUserInputOption}
-              onChangeCustomAnswer={actions.onChangeUserInputCustomAnswer}
-              onSubmit={submit}
-              onDismiss={dismiss}
-            />
-          )}
-          {!resolved && (status === "failed" || status === "dismiss-failed") ? (
-            <Text
-              accessibilityLiveRegion="polite"
-              className="font-sans text-sm text-danger-foreground"
-            >
-              {status === "failed"
-                ? gt("Could not submit the answer. Try again.")
-                : gt("Try again.")}
-            </Text>
-          ) : null}
-          {resolved ? (
-            <Button label={gt("Open thread")} tone="secondary" onPress={props.onOpenThread} />
-          ) : null}
-        </View>
-      </KeyboardAvoidingView>
+        </AnswerSheetContent>
+      </AnswerSheetKeyboardView>
     </Modal>
   );
 }
