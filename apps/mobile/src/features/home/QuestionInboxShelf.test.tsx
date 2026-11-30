@@ -6,10 +6,11 @@ import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { refresh, submit, dismiss } = vi.hoisted(() => ({
+const { refresh, submit, dismiss, dismissedTarget } = vi.hoisted(() => ({
   refresh: vi.fn(),
   submit: vi.fn(),
   dismiss: vi.fn(),
+  dismissedTarget: vi.fn(),
 }));
 
 vi.mock("react-native", () => {
@@ -18,20 +19,80 @@ vi.mock("react-native", () => {
     KeyboardAvoidingView: Container,
     Modal: Container,
     Pressable: ({
+      accessibilityLabel,
       accessibilityRole,
+      onPress,
       children,
     }: {
+      accessibilityLabel?: string;
       accessibilityRole?: string;
+      onPress?: () => void;
       children?: ReactNode;
-    }) => <div role={accessibilityRole}>{children}</div>,
+    }) => (
+      <div aria-label={accessibilityLabel} role={accessibilityRole} onClick={onPress}>
+        {children}
+      </div>
+    ),
     View: Container,
     Platform: { OS: "android" },
-    useWindowDimensions: () => ({ height: 800 }),
+    useWindowDimensions: () => ({ height: 800, width: 400, fontScale: 1 }),
   };
 });
 vi.mock("react-native-reanimated", () => ({
+  default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
+  cancelAnimation: () => {},
+  Extrapolation: { CLAMP: "clamp" },
+  interpolate: () => 0,
+  runOnJS: <T,>(callback: T) => callback,
+  useAnimatedReaction: () => {},
+  useAnimatedStyle: () => ({}),
   useDerivedValue: (derive: () => number) => ({ value: derive() }),
-  useSharedValue: (value: number) => ({ value }),
+  useSharedValue: <T,>(value: T) => ({ value }),
+}));
+vi.mock("react-native-gesture-handler/ReanimatedSwipeable", async () => {
+  const { useState } = await import("react");
+  const methods = { close: () => {}, reset: () => {} };
+  return {
+    default: ({
+      children,
+      onSwipeableRelease,
+      renderRightActions,
+    }: {
+      children: ReactNode;
+      onSwipeableRelease?: (translation: { value: number }, canceled: boolean) => boolean;
+      renderRightActions: (
+        progress: { value: number },
+        translation: { value: number },
+        swipeable: typeof methods,
+      ) => ReactNode;
+    }) => {
+      const [distance, setDistance] = useState(0);
+      const release = (distance: number) => {
+        if (!onSwipeableRelease?.({ value: -distance }, false)) setDistance(distance);
+      };
+      return (
+        <section>
+          {children}
+          <button
+            type="button"
+            aria-label="Release at 120 points"
+            onClick={() => release(120)}
+          />
+          <button
+            type="button"
+            aria-label="Release at 300 points"
+            onClick={() => release(300)}
+          />
+          {distance > 0 ? renderRightActions({ value: 1 }, { value: -distance }, methods) : null}
+        </section>
+      );
+    },
+  };
+});
+vi.mock("expo-haptics", () => ({}));
+vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../settings/appearance/useScaledTextRole", () => ({
+  useScaledTextRole: () => ({ fontSize: 11, lineHeight: 14 }),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
@@ -47,10 +108,17 @@ vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh } }));
 vi.mock("../../state/shell", () => ({ environmentShell: { stateAtom: (id: string) => id } }));
 vi.mock("../../state/use-thread-detail", () => ({ useThreadVisibleTurnItems: () => [] }));
 vi.mock("../../state/use-selected-thread-requests", () => ({
-  useThreadRequests: () => ({
+  useThreadRequests: (
+    thread: ComponentProps<typeof AnswerSheet>["entry"]["thread"],
+    _approval: unknown,
+    pendingQuestion: { requestId: RuntimeRequestId } | null,
+  ) => ({
     activePendingUserInputAnswers: { platform: "Android" },
     onSubmitUserInput: submit,
-    onDismissUserInput: dismiss,
+    onDismissUserInput: () => {
+      dismissedTarget(thread.environmentId, thread.id, pendingQuestion?.requestId);
+      return dismiss();
+    },
   }),
 }));
 vi.mock("../threads/PendingUserInputCard", () => ({
@@ -133,6 +201,94 @@ it("renders urgency badges on the corresponding question rows", () => {
     ]);
   } finally {
     act(() => root.unmount());
+  }
+});
+
+// why: only a message-delivery question with all defaults can settle without a reply.
+// # catches: treating urgency or a single defaulted field as permission to settle a question.
+// # reaches: short release reveals actions and dispatches only once the accept action is pressed.
+it("accepts defaults without replying and leaves an incomplete sibling open", async () => {
+  submit.mockClear();
+  dismissedTarget.mockClear();
+  dismiss.mockReset().mockResolvedValue({ _tag: "Success" });
+  const field = { id: "platform", header: "Platform", question: "Which platform?", options: [] };
+  const makeQuestion = (id: string, target: string, deviceDefault: boolean) => ({
+    ...entry,
+    question: {
+      ...entry.question,
+      requestId: RuntimeRequestId.make(id),
+      urgency: "default" as const,
+      questions: [
+        { ...field, question: target, default: "Android" },
+        {
+          id: "device",
+          header: "Device",
+          question: "Which device?",
+          options: [],
+          ...(deviceDefault ? { default: "Pixel" } : {}),
+        },
+      ],
+    },
+  });
+  const sibling = makeQuestion("needs-device", "Pick a release platform", false);
+  const shortSwipe = makeQuestion("short-default", "Pick a beta platform", true);
+  const fullSwipe = makeQuestion("full-default", "Pick a test platform", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onOpenThread = vi.fn();
+  const rowFor = (question: typeof sibling) =>
+    [...host.querySelectorAll("section")].find((row) =>
+      row.textContent?.includes(question.question.questions[0]!.question),
+    );
+  const press = async (row: HTMLElement, label: string) => {
+    const action = row.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    expect(action).not.toBeNull();
+    await act(async () => action!.click());
+  };
+
+  try {
+    act(() =>
+      root.render(
+        <QuestionInboxShelf
+          entries={[sibling, shortSwipe, fullSwipe]}
+          projectByKey={new Map()}
+          now="1970-01-01T00:01:00.000Z"
+          environmentLabel={() => "Development"}
+          onOpenThread={onOpenThread}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Pick a beta platform");
+    expect(rowFor(shortSwipe)).toBeDefined();
+    await press(rowFor(shortSwipe)!, "Release at 120 points");
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(rowFor(shortSwipe)!.querySelector('[aria-label="Jump to thread"]')).not.toBeNull();
+    await press(rowFor(shortSwipe)!, "Accept default");
+    expect(dismissedTarget).toHaveBeenCalledExactlyOnceWith(
+      environmentId,
+      threadId,
+      "short-default",
+    );
+    expect(rowFor(shortSwipe)).toBeUndefined();
+
+    await press(rowFor(fullSwipe)!, "Release at 300 points");
+    expect(dismissedTarget).toHaveBeenNthCalledWith(
+      2,
+      environmentId,
+      threadId,
+      "full-default",
+    );
+    expect(rowFor(fullSwipe)).toBeUndefined();
+
+    await press(rowFor(sibling)!, "Release at 300 points");
+    expect(rowFor(sibling)!.querySelector('[aria-label="Accept default"]')).toBeNull();
+    expect(rowFor(sibling)!.querySelector('[aria-label="Jump to thread"]')).not.toBeNull();
+    expect(dismiss).toHaveBeenCalledTimes(2);
+    expect(submit).not.toHaveBeenCalled();
+    expect(onOpenThread).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    dismiss.mockReset();
   }
 });
 
