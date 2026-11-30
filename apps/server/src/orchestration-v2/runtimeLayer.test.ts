@@ -35,6 +35,9 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadProjectionJson,
+  OrchestrationV2ThreadShellJson,
+  OrchestrationV2ThreadStreamItem,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
   ProjectId,
@@ -102,6 +105,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
+import { projectStoredEventForWire, threadStreamEventItem } from "./WireProjection.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -15214,19 +15218,27 @@ const inboxPilotQuestion = {
   blocking: false,
 };
 
-const askPilotQuestion = Effect.fnUntraced(function* (threadId: ThreadId) {
-  const result = yield* callInboxPilotTool(threadId, "ask_async", inboxPilotQuestion);
+const askPilotQuestion = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  metadata: { readonly urgency?: "blocking" | "waiting" | "default" } = {},
+) {
+  const result = yield* callInboxPilotTool(threadId, "ask_async", {
+    ...inboxPilotQuestion,
+    ...metadata,
+  });
   assert.strictEqual(result.isError === true, false, JSON.stringify(result.content));
   return yield* Schema.decodeUnknownEffect(ThreadToolkit.tools.ask_async.successSchema)(
     result.structuredContent,
   );
 });
 
-// why: an async question must remain answerable when the asking run has finished and the server has restarted.
+// why: urgency survives restart while async questions remain answerable after the asking run ends.
+// catches: dropping urgency from the MCP args, persisted activity, or shell card.
+// catches: routing blocking urgency to live delivery instead of sending an answer message.
 // catches: process-local request state, incomplete request writes, or status scoped by ID alone.
-it.effect(
-  "opens an async question, finishes the turn, and answers once after a server restart",
-  () =>
+it.effect.each(["blocking", "waiting", "default"] as const)(
+  "keeps %s urgency and answers an async question once after a server restart",
+  (urgency) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -15273,7 +15285,7 @@ it.effect(
           });
 
           const beforeAsk = yield* orchestrator.getThreadEventSequence(asking);
-          const opened = yield* askPilotQuestion(asking);
+          const opened = yield* askPilotQuestion(asking, { urgency });
           const status = yield* callInboxPilotTool(asking, "ask_status", opened);
           assert.deepEqual(status.structuredContent, { status: "open" });
           assert.isTrue((yield* callInboxPilotTool(other, "ask_status", opened)).isError);
@@ -15289,7 +15301,12 @@ it.effect(
             responseCapability: { type: "message" },
           });
           assert.deepInclude(node, { runtimeRequestId: opened.requestId, countsForRun: false });
-          assert.deepInclude(item, { runId: run!.id, nodeId: request?.nodeId ?? null });
+          assert.deepInclude(item, {
+            runId: run!.id,
+            nodeId: request?.nodeId ?? null,
+            responseMode: "message",
+            urgency,
+          });
           assert.equal(projection.runs.find(({ id }) => id === run!.id)?.status, "running");
           const openedEvents = yield* orchestrator
             .streamStoredEventsFrom({ threadId: asking, afterSequence: beforeAsk })
@@ -15310,11 +15327,21 @@ it.effect(
           );
           assert.equal(new Set(writes.map(({ commandId }) => commandId)).size, 1);
           assert.isNotNull(writes[0]?.commandId);
+          const itemWrite = writes.find(({ event }) => event.type === "turn-item.updated");
+          assert.isDefined(itemWrite);
+          const replay = yield* Schema.encodeEffect(OrchestrationV2ThreadStreamItem)(
+            threadStreamEventItem(projectStoredEventForWire(itemWrite!)),
+          );
+          assert.deepInclude(replay.kind === "event" ? replay.event.payload : undefined, {
+            requestId: opened.requestId,
+            responseMode: "message",
+            urgency,
+          });
           const shell = (yield* orchestrator.getShellSnapshot({
             threadIds: [asking, other],
           })).threads.find(({ id }) => id === asking);
           const entry = shell?.pendingQuestions?.[0];
-          assert.deepInclude(entry, { requestId: opened.requestId, kind: "async" });
+          assert.deepInclude(entry, { requestId: opened.requestId, kind: "async", urgency });
           assert.equal(entry?.questions[0]?.default, "Android");
 
           yield* sink.write({
@@ -15338,6 +15365,22 @@ it.effect(
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
           yield* recovery.reconcile("startup");
+          const { threads } = yield* orchestrator.getShellSnapshot({ threadIds: [asking] });
+          const shell = threads.find(({ id }) => id === asking);
+          assert.isDefined(shell);
+          const { pendingQuestions } = yield* Schema.encodeEffect(OrchestrationV2ThreadShellJson)(
+            shell!,
+          );
+          const card = pendingQuestions?.find((card) => card.requestId === requestId);
+          assert.deepInclude(card, { requestId, kind: "async", urgency });
+          const { projection } = yield* orchestrator.getThreadSnapshot(asking);
+          const { turnItems } = yield* Schema.encodeEffect(OrchestrationV2ThreadProjectionJson)(
+            projection,
+          );
+          const item = turnItems.find(
+            (item) => item.type === "user_input_request" && item.requestId === requestId,
+          );
+          assert.deepInclude(item, { requestId, responseMode: "message", urgency });
           assert.deepEqual(
             (yield* callInboxPilotTool(asking, "ask_status", { requestId })).structuredContent,
             { status: "open" },

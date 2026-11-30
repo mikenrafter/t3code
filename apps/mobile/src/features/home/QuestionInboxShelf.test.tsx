@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { act, type ComponentProps, type ReactNode } from "react";
@@ -17,7 +17,13 @@ vi.mock("react-native", () => {
   return {
     KeyboardAvoidingView: Container,
     Modal: Container,
-    Pressable: Container,
+    Pressable: ({
+      accessibilityRole,
+      children,
+    }: {
+      accessibilityRole?: string;
+      children?: ReactNode;
+    }) => <div role={accessibilityRole}>{children}</div>,
     View: Container,
     Platform: { OS: "android" },
     useWindowDimensions: () => ({ height: 800 }),
@@ -60,13 +66,17 @@ vi.mock("../threads/PendingUserInputCard", () => ({
   ),
 }));
 
-import { AnswerSheet } from "./QuestionInboxShelf";
+import { AnswerSheet, QuestionInboxShelf } from "./QuestionInboxShelf";
 
 const environmentId = EnvironmentId.make("question-environment");
 const threadId = ThreadId.make("question-thread");
 const requestId = RuntimeRequestId.make("platform-question");
 const entry: ComponentProps<typeof AnswerSheet>["entry"] = {
-  thread: { environmentId, id: threadId } as ComponentProps<typeof AnswerSheet>["entry"]["thread"],
+  thread: {
+    environmentId,
+    id: threadId,
+    projectId: ProjectId.make("question-project"),
+  } as ComponentProps<typeof AnswerSheet>["entry"]["thread"],
   question: {
     environmentId,
     threadId,
@@ -77,6 +87,54 @@ const entry: ComponentProps<typeof AnswerSheet>["entry"] = {
     questions: [{ id: "platform", header: "Platform", question: "Which platform?", options: [] }],
   },
 };
+
+// why: shelf badges distinguish urgency from the delivery kind and keep old questions readable.
+// catches: choosing the badge by kind alone or defaulting omitted async urgency to "Default".
+it("renders urgency badges on the corresponding question rows", () => {
+  const cases = [
+    { id: "async-blocking", kind: "async", urgency: "blocking" },
+    { id: "async-default", kind: "async", urgency: "default" },
+    { id: "async-waiting", kind: "async", urgency: "waiting" },
+    { id: "legacy-async", kind: "async" },
+    { id: "provider-live", kind: "blocking" },
+  ] as const;
+  const entries = cases.map(({ id, ...metadata }) => ({
+    ...entry,
+    question: {
+      ...entry.question,
+      ...metadata,
+      requestId: RuntimeRequestId.make(id),
+      questions: [{ id, header: "Platform", question: id, options: [] }],
+    },
+  }));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <QuestionInboxShelf
+          entries={entries}
+          projectByKey={new Map()}
+          now="1970-01-01T00:01:00.000Z"
+          environmentLabel={() => "Development"}
+          onOpenThread={vi.fn()}
+        />,
+      ),
+    );
+    const rows = Array.from(host.querySelectorAll('[role="button"]'), (row) =>
+      Array.from(row.querySelectorAll("span"), (text) => text.textContent),
+    );
+    expect(rows).toEqual([
+      ["async-blocking", "Question thread · Development", "Blocking", expect.any(String)],
+      ["async-default", "Question thread · Development", "Default", expect.any(String)],
+      ["async-waiting", "Question thread · Development", "Waiting", expect.any(String)],
+      ["legacy-async", "Question thread · Development", "Waiting", expect.any(String)],
+      ["provider-live", "Question thread · Development", "Blocking", expect.any(String)],
+    ]);
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it.each([
   ["submit", `Runtime request ${requestId} is resolved.`],
