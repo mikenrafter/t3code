@@ -9,14 +9,22 @@ const harness = vi.hoisted(() => ({
   message: null as ((event: { nativeEvent: { data: string } }) => void) | null,
   injectedJavaScript: "",
   preview: null as unknown,
+  bottomInset: 0,
+  rootStyle: undefined as unknown,
 }));
 
 type Children = { children?: ReactNode };
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
-  View: ({ children }: Children) => <div>{children}</div>,
+  View: ({ children, style }: Children & { style?: unknown }) => {
+    harness.rootStyle ??= style;
+    return <div>{children}</div>;
+  },
   Pressable: ({ children }: Children) => <div>{children}</div>,
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: harness.bottomInset, left: 0 }),
 }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: {
@@ -104,4 +112,27 @@ it("opens a tapped render image in the image viewer with the page's other images
   const gallery = images.map((image) => ({ kind: "image", uri: image.src, name: image.name }));
   expect(harness.preview).toEqual({ ...gallery[1], gallery });
   await act(async () => root.unmount());
+});
+
+async function renderedRootStyle(nested: boolean) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.rootStyle = undefined;
+  const root = createRoot(document.createElement("div"));
+  await act(async () =>
+    root.render(
+      <HtmlRenderWebView uri="https://assets.test/render.html" title="Page" nested={nested} />,
+    ),
+  );
+  await act(async () => root.unmount());
+  return harness.rootStyle as { paddingBottom?: number } | undefined;
+}
+
+it("keeps a full-screen render above the navigation bar, not an in-thread one", async () => {
+  harness.bottomInset = 48;
+  try {
+    expect((await renderedRootStyle(false))?.paddingBottom).toBe(48);
+    expect((await renderedRootStyle(true))?.paddingBottom ?? 0).toBe(0);
+  } finally {
+    harness.bottomInset = 0;
+  }
 });
