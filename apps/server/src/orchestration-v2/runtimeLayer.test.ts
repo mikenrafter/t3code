@@ -1426,6 +1426,7 @@ const seedPendingQuestion = Effect.fnUntraced(function* (
   responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
   fixture?: {
     readonly key: string;
+    readonly requestId?: RuntimeRequestId;
     readonly createdAt: DateTime.Utc;
     readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
   },
@@ -1433,7 +1434,7 @@ const seedPendingQuestion = Effect.fnUntraced(function* (
   const eventSink = yield* EventSink.EventSinkV2;
   const now = fixture?.createdAt ?? (yield* DateTime.now);
   const key = fixture === undefined ? threadId : `${threadId}:${fixture.key}`;
-  const requestId = RuntimeRequestId.make(`${key}:request`);
+  const requestId = fixture?.requestId ?? RuntimeRequestId.make(`${key}:request`);
   const nodeId = NodeId.make(`${key}:node`);
   const itemId = TurnItemId.make(`${key}:item`);
   yield* eventSink.write({
@@ -15224,7 +15225,16 @@ const inboxPilotQuestion = {
 
 const askPilotQuestion = Effect.fnUntraced(function* (
   threadId: ThreadId,
-  metadata: { readonly urgency?: "blocking" | "waiting" | "default" } = {},
+  metadata: Partial<Omit<typeof inboxPilotQuestion, "options">> & {
+    readonly urgency?: "blocking" | "waiting" | "default";
+    readonly series?: { readonly id: string; readonly title?: string; readonly position?: number };
+    readonly supersedes?: ReadonlyArray<RuntimeRequestId>;
+    readonly options?: ReadonlyArray<{
+      readonly label: string;
+      readonly description: string;
+      readonly value?: string;
+    }>;
+  } = {},
 ) {
   const result = yield* callInboxPilotTool(threadId, "ask_async", {
     ...inboxPilotQuestion,
@@ -15235,6 +15245,468 @@ const askPilotQuestion = Effect.fnUntraced(function* (
     result.structuredContent,
   );
 });
+
+// # catches: dropping series or number at the event or shell boundary, using a global
+// counter, resetting it at startup, or selecting an occupied number at wrap.
+// # reaches: the restarted server sees Q-01 open and Q-02 dismissed before allocating Q-99.
+it.effect("replays question series and skips an occupied number when wrapping after restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-question-series-" });
+    const database = path.join(directory, "server.sqlite");
+    const runtime = () =>
+      layerInboxPilotMcp.pipe(
+        Layer.provideMerge(
+          makeLayerTest(SqlitePersistence.layerFromPath(database), inboxPilotSettings),
+        ),
+      );
+    const threadId = ThreadId.make("series-wrap");
+    const other = ThreadId.make("series-wrap-independent");
+    const series = { id: "release", title: "Release checks", position: 8 };
+    const { first, freed, beforeWrap, independent, replacement } = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* createInboxPilotThread(threadId);
+        yield* createInboxPilotThread(other);
+
+        const cursor = yield* orchestrator.getThreadEventSequence(threadId);
+        const first = yield* askPilotQuestion(threadId, { series });
+        const stored = yield* orchestrator
+          .streamStoredEventsFrom({ threadId, afterSequence: cursor })
+          .pipe(
+            Stream.filter(({ event }) => event.type === "turn-item.updated"),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        const wire = yield* Schema.encodeEffect(OrchestrationV2ThreadStreamItem)(
+          threadStreamEventItem(projectStoredEventForWire(stored)),
+        );
+        assert.notProperty(ThreadToolkit.tools.ask_async.parametersSchema.fields, "questionNumber");
+        assert.deepInclude(wire.kind === "event" ? wire.event.payload : undefined, {
+          requestId: first.requestId,
+          questionNumber: "Q-01",
+          series,
+        });
+        const liveShell = yield* Schema.encodeEffect(OrchestrationV2ShellStreamItem)(
+          shellStreamItemFromThreadShell({
+            stored,
+            shell: yield* orchestrator.getThreadShell(threadId),
+          }),
+        );
+        assert.deepInclude(
+          liveShell.kind === "thread.updated" ? liveShell.thread.pendingQuestions?.[0] : undefined,
+          { requestId: first.requestId, questionNumber: "Q-01", series },
+        );
+
+        const independent = yield* askPilotQuestion(other, { series });
+        const otherShell = yield* orchestrator.getThreadShell(other);
+        assert.deepInclude(otherShell?.pendingQuestions?.[0], {
+          requestId: independent.requestId,
+          questionNumber: "Q-01",
+        });
+        const replacement = yield* askPilotQuestion(other, { supersedes: [independent.requestId] });
+
+        const freed = yield* askPilotQuestion(threadId);
+        yield* orchestrator.dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make("series-wrap-free-q02"),
+          threadId,
+          requestId: freed.requestId,
+        });
+        // The first two allocations plus 95 more reach Q-97.
+        for (let ordinal = 3; ordinal <= 97; ordinal++) {
+          yield* askPilotQuestion(threadId);
+        }
+        const beforeWrap = yield* askPilotQuestion(threadId);
+        return { first, freed, beforeWrap, independent, replacement };
+      }).pipe(Effect.provide(runtime())),
+    );
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        yield* recovery.reconcile("startup");
+        assert.deepEqual(
+          (yield* callInboxPilotTool(other, "ask_status", independent)).structuredContent,
+          { status: "superseded", by: replacement.requestId },
+        );
+        const { threads } = yield* orchestrator.getShellSnapshot({ threadIds: [threadId] });
+        assert.lengthOf(threads, 1);
+        const shell = yield* Schema.encodeEffect(OrchestrationV2ThreadShellJson)(threads[0]!);
+        assert.deepInclude(
+          shell.pendingQuestions?.find(({ requestId }) => requestId === first.requestId),
+          { questionNumber: "Q-01", series },
+        );
+        assert.deepInclude(
+          shell.pendingQuestions?.find(({ requestId }) => requestId === beforeWrap.requestId),
+          { questionNumber: "Q-98" },
+        );
+        assert.deepEqual(
+          (yield* callInboxPilotTool(threadId, "ask_status", freed)).structuredContent,
+          { status: "dismissed" },
+        );
+        const last = yield* askPilotQuestion(threadId);
+        const wrapped = yield* askPilotQuestion(threadId);
+        const updatedShell = yield* orchestrator.getThreadShell(threadId);
+        assert.isNotNull(updatedShell);
+        const { pendingQuestions } = yield* Schema.encodeEffect(OrchestrationV2ThreadShellJson)(
+          updatedShell!,
+        );
+        assert.deepInclude(
+          pendingQuestions?.find(({ requestId }) => requestId === last.requestId),
+          { questionNumber: "Q-99" },
+        );
+        assert.deepInclude(
+          pendingQuestions?.find(({ requestId }) => requestId === wrapped.requestId),
+          { questionNumber: "Q-02" },
+        );
+        assert.deepInclude(
+          pendingQuestions?.find(({ requestId }) => requestId === first.requestId),
+          { questionNumber: "Q-01" },
+        );
+      }).pipe(Effect.provide(runtime())),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+// # catches: treating a late response as already closed, reopening the old request,
+// closing the replacement, or losing the question id, label, or number in provider delivery.
+// # reaches: both targets transition from open to superseded before the old answer is sent.
+it.effect("keeps a late answer while both supersession links point to the open replacement", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("series-late-answer");
+    yield* createInboxPilotThread(threadId);
+    const original = yield* askPilotQuestion(threadId, {
+      id: "qs-x",
+      header: "Three measures",
+      options: [{ label: "Three", description: "Use all three", value: "three" }],
+    });
+    const second = yield* askPilotQuestion(threadId, { id: "old-platform" });
+    const replacement = yield* askPilotQuestion(threadId, {
+      id: "qs-y",
+      header: "Release scope",
+      supersedes: [original.requestId, second.requestId],
+    });
+    for (const replaced of [original, second]) {
+      assert.deepEqual(
+        (yield* callInboxPilotTool(threadId, "ask_status", replaced)).structuredContent,
+        { status: "superseded", by: replacement.requestId },
+      );
+    }
+
+    const commandId = CommandId.make("series-late-answer:respond");
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId,
+      threadId,
+      requestId: original.requestId,
+      answers: { "qs-x": "three" },
+    });
+    const { messages, runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      messages.map(({ text }) => text),
+      [
+        "[Answer · Q-01 · Three measures · id qs-x · superseded by Q-03]\nChosen: Three (value: three)",
+      ],
+    );
+    assert.deepEqual(
+      runs.map(({ userMessageId }) => userMessageId),
+      messages.map(({ id }) => id),
+    );
+    assert.deepInclude(
+      (yield* outbox.listByCommandId(commandId)).map(({ request }) => request),
+      { type: "provider-turn.start", runId: runs[0]!.id },
+    );
+    assert.deepInclude(
+      turnItems.find(
+        (item) => item.type === "user_input_request" && item.requestId === original.requestId,
+      ),
+      { supersededBy: replacement.requestId },
+    );
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", original)).structuredContent,
+      { status: "superseded", by: replacement.requestId, answers: { "qs-x": "three" } },
+    );
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", replacement)).structuredContent,
+      { status: "open" },
+    );
+    const shell = yield* orchestrator.getThreadShell(threadId);
+    assert.deepEqual(
+      shell?.pendingQuestions?.map(({ requestId }) => requestId),
+      [replacement.requestId],
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// # catches: using creation order ahead of position, dropping closed members from
+// the denominator, matching sibling series across threads, or conflating a label and value.
+it.effect("identifies and orders the delivered answer and its remaining series siblings", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-answer-golden");
+    const other = ThreadId.make("other-series-answer-golden");
+    yield* createInboxPilotThread(threadId);
+    yield* createInboxPilotThread(other);
+    const series = { id: "release", title: "Release checks" };
+    const old = yield* askPilotQuestion(threadId, { header: "Original scope" });
+    yield* askPilotQuestion(threadId, {
+      header: "Signing",
+      series: { ...series, position: 8 },
+    });
+    yield* askPilotQuestion(threadId, {
+      header: "Distribution",
+      series: { id: series.id, position: 2 },
+    });
+    yield* TestClock.adjust("1 second");
+    const answered = yield* askPilotQuestion(threadId, {
+      id: "platform",
+      header: "Platform",
+      options: [{ label: "Android only", description: "Run Android checks", value: "android" }],
+      default: "android",
+      series: { ...series, position: 2 },
+      supersedes: [old.requestId],
+    });
+    yield* TestClock.adjust("1 second");
+    yield* askPilotQuestion(threadId, {
+      header: "Rollout",
+      series: { ...series, position: 2 },
+    });
+    const dismissed = yield* askPilotQuestion(threadId, {
+      header: "Archive",
+      series: { ...series, position: 10 },
+    });
+    yield* askPilotQuestion(other, { header: "Foreign", series: { ...series, position: 1 } });
+    yield* orchestrator.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("series-answer-golden:dismiss"),
+      threadId,
+      requestId: dismissed.requestId,
+    });
+
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-answer-golden:respond"),
+      threadId,
+      requestId: answered.requestId,
+      answers: { platform: { answers: ["android"], note: "Include the beta build." } },
+    });
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      messages.map(({ text }) => text),
+      [
+        '[Answer · Q-04 · Platform · id platform · series "Release checks" 2/5]\n' +
+          "Chosen: Android only (value: android)\n" +
+          "Note: Include the beta build.\n" +
+          "Supersedes: Q-01 · Original scope\n" +
+          "Still open in this series: Q-03 · Distribution, Q-05 · Rollout, Q-02 · Signing",
+      ],
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// # catches: permitting answered, dismissed, or foreign targets, or committing a
+// valid prefix of a supersedes list before rejecting an invalid target.
+// # reaches: a fresh replacement can supersede the open control after all three rejections.
+it.effect("rejects supersession of an answered, dismissed, or foreign question atomically", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-invalid-target");
+    const other = ThreadId.make("series-foreign-target");
+    yield* createInboxPilotThread(threadId);
+    yield* createInboxPilotThread(other);
+    const control = yield* askPilotQuestion(threadId);
+    const answered = yield* askPilotQuestion(threadId);
+    const dismissed = yield* askPilotQuestion(threadId);
+    const foreign = yield* askPilotQuestion(other);
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-invalid-target:answer"),
+      threadId,
+      requestId: answered.requestId,
+      answers: { platform: "Android" },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("series-invalid-target:dismiss"),
+      threadId,
+      requestId: dismissed.requestId,
+    });
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", answered)).structuredContent,
+      { status: "answered", answers: { platform: "Android" } },
+    );
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", dismissed)).structuredContent,
+      { status: "dismissed" },
+    );
+    assert.deepEqual((yield* callInboxPilotTool(other, "ask_status", foreign)).structuredContent, {
+      status: "open",
+    });
+
+    for (const { requestId } of [answered, dismissed, foreign]) {
+      const rejected = yield* callInboxPilotTool(threadId, "ask_async", {
+        ...inboxPilotQuestion,
+        supersedes: [control.requestId, requestId],
+      });
+      assert.isTrue(rejected.isError, `unexpectedly accepted supersession of ${requestId}`);
+      assert.deepEqual(
+        (yield* callInboxPilotTool(threadId, "ask_status", control)).structuredContent,
+        { status: "open" },
+      );
+      const shell = yield* orchestrator.getThreadShell(threadId);
+      assert.deepEqual(
+        shell?.pendingQuestions?.map((card) => card.requestId),
+        [control.requestId],
+      );
+    }
+
+    const replacement = yield* askPilotQuestion(threadId, { supersedes: [control.requestId] });
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", control)).structuredContent,
+      { status: "superseded", by: replacement.requestId },
+    );
+    assert.deepEqual((yield* callInboxPilotTool(other, "ask_status", foreign)).structuredContent, {
+      status: "open",
+    });
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// # catches: validating a target's open status before taking the lock covering answer and replacement writes.
+// # reaches: the replacement requests the same lock while a separate answer fiber is paused at commit.
+it.effect("rejects a racing supersession when the answer has reached commit first", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const threadId = ThreadId.make("series-answer-race");
+    yield* createInboxPilotThread(threadId);
+    const original = yield* askPilotQuestion(threadId);
+    const answerCommand = CommandId.make("series-answer-race:answer");
+    const answerReady = yield* Deferred.make<void>();
+    const releaseAnswer = yield* Deferred.make<void>();
+    const replacementQueued = yield* Deferred.make<void>();
+
+    // Pause before the actual durable write, without replacing the store or lock.
+    const commit = eventSink.commitCommand;
+    const commitSpy = vi
+      .spyOn(eventSink, "commitCommand")
+      .mockImplementation((input) =>
+        input.commandId === answerCommand
+          ? Deferred.succeed(answerReady, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseAnswer)),
+              Effect.andThen(commit(input)),
+            )
+          : commit(input),
+      );
+    const withLock = executor.withLock;
+    let lockRequests = 0;
+    const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+      key,
+      effect,
+    ) => {
+      if (key !== threadId || ++lockRequests !== 2) return withLock(key, effect);
+      return Deferred.succeed(replacementQueued, undefined).pipe(
+        Effect.andThen(withLock(key, effect)),
+      );
+    };
+    const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        commitSpy.mockRestore();
+        lockSpy.mockRestore();
+      }),
+    );
+
+    const answer = yield* orchestrator
+      .dispatch({
+        type: "runtime-request.respond",
+        commandId: answerCommand,
+        threadId,
+        requestId: original.requestId,
+        answers: { platform: "Android" },
+      })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Effect.raceFirst(
+      Deferred.await(answerReady),
+      Fiber.join(answer).pipe(Effect.andThen(Effect.die("Answer bypassed the commit gate."))),
+    );
+    const replacement = yield* callInboxPilotTool(threadId, "ask_async", {
+      ...inboxPilotQuestion,
+      supersedes: [original.requestId],
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Effect.raceFirst(
+      Deferred.await(replacementQueued),
+      Fiber.join(replacement).pipe(
+        Effect.andThen(Effect.die("Replacement bypassed the thread lock.")),
+      ),
+    );
+    yield* Deferred.succeed(releaseAnswer, undefined);
+    yield* Fiber.join(answer);
+    assert.isTrue((yield* Fiber.join(replacement)).isError);
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", original)).structuredContent,
+      { status: "answered", answers: { platform: "Android" } },
+    );
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      projection.runtimeRequests.map(({ id }) => id),
+      [original.requestId],
+    );
+    assert.lengthOf(projection.messages, 1);
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// # catches: forcing the new numbered format or requiring new metadata when reading an old async item.
+// # reaches: a stored async request with none of the optional fields is visible and answerable.
+it.effect("keeps legacy async questions unnumbered and delivers their original answer text", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("legacy-async-series");
+    yield* createInboxPilotThread(threadId);
+    const { requestId } = yield* seedPendingQuestion(
+      threadId,
+      null,
+      { type: "message" },
+      {
+        key: "legacy",
+        requestId: RuntimeRequestId.make("ask-async:legacy-series-question"),
+        createdAt: yield* DateTime.now,
+        questions: [
+          { id: "platform", header: "Platform", question: "Which platform?", options: [] },
+        ],
+      },
+    );
+    const shell = yield* orchestrator.getThreadShell(threadId);
+    assert.isNotNull(shell);
+    const { pendingQuestions } = yield* Schema.encodeEffect(OrchestrationV2ThreadShellJson)(shell!);
+    assert.deepInclude(pendingQuestions?.[0], { requestId, kind: "async" });
+    assert.notProperty(pendingQuestions?.[0], "questionNumber");
+    assert.notProperty(pendingQuestions?.[0], "series");
+    assert.notProperty(pendingQuestions?.[0], "supersededBy");
+    assert.deepEqual(
+      (yield* callInboxPilotTool(threadId, "ask_status", { requestId })).structuredContent,
+      { status: "open" },
+    );
+
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("legacy-async-series:respond"),
+      threadId,
+      requestId,
+      answers: { platform: "Android" },
+    });
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      messages.map(({ text }) => text),
+      ["Which platform?\nAndroid"],
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
 
 // why: urgency survives restart while async questions remain answerable after the asking run ends.
 // catches: dropping urgency from the MCP args, persisted activity, or shell card.
@@ -15418,7 +15890,10 @@ it.effect.each(["blocking", "waiting", "default"] as const)(
           const answering = yield* orchestrator.getThreadProjection(asking);
           assert.deepEqual(
             answering.messages.map(({ text }) => text),
-            ["Continue working after asking.", "Which platform?\nAndroid"],
+            [
+              "Continue working after asking.",
+              "[Answer · Q-01 · Platform · id platform]\nChosen: Android (value: Android)",
+            ],
           );
           assert.deepEqual((yield* orchestrator.getThreadProjection(other)).messages, []);
           assert.deepEqual(
@@ -15733,8 +16208,11 @@ it.effect.each([true, false])(
         answers: { platform: "Android" },
       });
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const replies = after.messages.filter(({ text }) => text === "Which platform?\nAndroid");
-      assert.lengthOf(replies, 1);
+      const replies = after.messages.filter(({ id }) => id === `async-answer:${requestId}`);
+      assert.deepEqual(
+        replies.map(({ text }) => text),
+        ["[Answer · Q-01 · Platform · id platform]\nChosen: Android (value: Android)"],
+      );
       assert.deepEqual(
         after.runs.map(({ status }) => status),
         supportsActiveSteering ? ["running"] : ["running", "queued"],

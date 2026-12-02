@@ -268,6 +268,152 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
+// # catches: placing a superseded question in a standalone timeline row, rendering
+// delivery text inline, retaining late answers after replacement is answered, or recomputing sent text.
+// # reaches: a late answer exists while the replacement is waiting, then the same thread receives its answer.
+it("nests the superseded question and hides its late answer once the replacement is answered", async () => {
+  setup();
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const threadId = ThreadId.make("thread-1");
+  const oldRequest = RuntimeRequestId.make("ask-async:three-measures");
+  const newRequest = RuntimeRequestId.make("ask-async:release-scope");
+  const oldField = {
+    id: "qs-x",
+    header: "Three measures",
+    question: "How many measures are needed?",
+    options: [{ label: "Three", description: "Use all three", value: "three" }],
+  };
+  const newField = {
+    id: "qs-y",
+    header: "Release scope",
+    question: "Which release scope should we use?",
+    options: [{ label: "Beta only", description: "Use the beta channel", value: "beta" }],
+  };
+  const newItemId = TurnItemId.make("release-scope");
+  const pending: InboxQuestion = {
+    target: { type: "question", requestId: newRequest, turnItemId: newItemId },
+    label: newField.question,
+    urgency: "waiting",
+    createdAt: at,
+  };
+  const answerPayload = (requestId: RuntimeRequestId, field: typeof newField, value: string) => ({
+    requestId,
+    answers: { [field.id]: value },
+    attachmentsByQuestionId: {},
+    questionTextById: { [field.id]: field.question },
+  });
+  const item = (type: string, fields: Record<string, unknown>) =>
+    v2Item(type, { updatedAt: at, ...fields });
+  const answerMessage = (requestId: RuntimeRequestId, text: string) =>
+    item("user_message", {
+      id: `answer:${requestId}`,
+      runId: RunId.make(`answer-run:${requestId}`),
+      messageId: MessageId.make(`async-answer:${requestId}`),
+      inputIntent: "queued_turn",
+      text,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "server",
+    });
+  const sibling = {
+    target: {
+      type: "question",
+      requestId: RuntimeRequestId.make("ask-async:rollout-window"),
+      turnItemId: TurnItemId.make("rollout-window"),
+    },
+    label: "When is the rollout window?",
+    urgency: "waiting",
+    createdAt: at,
+  } satisfies InboxQuestion;
+  const series = { id: "release", title: "Release checks", position: 1 };
+  const delivered =
+    '[Answer · Q-02 · Release scope · id qs-y · series "Release checks" 1/1]\n' +
+    "Chosen: Beta only (value: beta)\nSupersedes: Q-01 · Three measures\nSeries complete.";
+  const props = baseProps();
+  const timeline = (answered: boolean, siblingAdded = false) => (
+    <MessagesTimeline
+      {...props}
+      routeThreadKey={`${ENVIRONMENT_ID}:${threadId}`}
+      onOpenQuestion={() => {}}
+      inboxQuestions={siblingAdded ? [sibling] : answered ? [] : [pending]}
+      timelineEntries={deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          item("user_input_request", {
+            id: "three-measures",
+            requestId: oldRequest,
+            questionNumber: "Q-01",
+            supersededBy: newRequest,
+            status: "cancelled",
+            questions: [oldField],
+            responseMode: "message",
+            questionAnswer: answerPayload(oldRequest, oldField, "three"),
+          }),
+          item("user_input_request", {
+            id: newItemId,
+            requestId: newRequest,
+            questionNumber: "Q-02",
+            series,
+            supersedes: [oldRequest],
+            status: answered ? "completed" : "waiting",
+            questions: [newField],
+            responseMode: "message",
+            ...(answered ? { questionAnswer: answerPayload(newRequest, newField, "beta") } : {}),
+          }),
+          answerMessage(
+            oldRequest,
+            "[Answer · Q-01 · Three measures · id qs-x · superseded by Q-02]\nChosen: Three (value: three)",
+          ),
+          ...(answered ? [answerMessage(newRequest, delivered)] : []),
+          ...(siblingAdded
+            ? [
+                item("user_input_request", {
+                  id: sibling.target.turnItemId,
+                  requestId: sibling.target.requestId,
+                  questionNumber: "Q-03",
+                  series: { ...series, position: 2 },
+                  status: "waiting",
+                  questions: [
+                    {
+                      id: "window",
+                      header: "Rollout window",
+                      question: sibling.label,
+                      options: [],
+                    },
+                  ],
+                  responseMode: "message",
+                }),
+              ]
+            : []),
+        ],
+        optimisticMessages: [],
+      })}
+    />
+  );
+
+  await using screen = await renderElement(timeline(false));
+  const replacement = screen.getByText(/Which release scope should we use\?/);
+  const replaced = screen.getByText(/replaces Q-01/i);
+  await expect.element(replacement).toBeVisible();
+  await expect.element(replaced).toBeVisible();
+  const replacementRow = replacement.element().closest("[data-timeline-row-id]");
+  expect(replacementRow).not.toBeNull();
+  expect(replaced.element().closest("[data-timeline-row-id]")).toBe(replacementRow);
+
+  await screen.rerender(timeline(true));
+  const compact = screen.getByRole("button", { name: /Q-02 · Release scope → Beta only/ });
+  await expect.element(compact).toBeVisible();
+  expect(screen.text()).not.toMatch(/Q-01|Three measures|Chosen:/);
+  await compact.click();
+  const expanded = screen.getByText(/\[Answer · Q-02 · Release scope/);
+  await expect.element(expanded).toBeVisible();
+  expect(expanded.element().textContent).toBe(delivered);
+
+  await screen.rerender(timeline(true, true));
+  await expect.element(screen.getByText(sibling.label, { exact: true })).toBeVisible();
+  await expect.element(expanded).toBeVisible();
+  expect(expanded.element().textContent).toBe(delivered);
+});
+
 describe("pending question navigation", () => {
   // why: an older request outside the loaded history must retain its identity through paging and virtualization.
   // catches: jumps to the visible sibling, opens a form on landing, or clears the target while loading.

@@ -6,11 +6,26 @@ import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { refresh, submit, dismiss, dismissedTarget } = vi.hoisted(() => ({
+const { refresh, submit, dismiss, dismissedTarget, NoteInput } = vi.hoisted(() => ({
   refresh: vi.fn(),
   submit: vi.fn(),
   dismiss: vi.fn(),
   dismissedTarget: vi.fn(),
+  NoteInput: ({
+    onChangeText,
+    placeholder,
+    value,
+  }: {
+    onChangeText?: (value: string) => void;
+    placeholder?: string;
+    value?: string;
+  }) => (
+    <input
+      placeholder={placeholder}
+      value={value}
+      onInput={(event) => onChangeText?.(event.currentTarget.value)}
+    />
+  ),
 }));
 
 vi.mock("react-native", () => {
@@ -19,6 +34,7 @@ vi.mock("react-native", () => {
     KeyboardAvoidingView: Container,
     Modal: Container,
     ScrollView: Container,
+    TextInput: NoteInput,
     Pressable: ({
       accessibilityLabel,
       accessibilityRole,
@@ -102,11 +118,16 @@ vi.mock("../../components/ui/useBarInset", () => ({ useSheetContentBottomInset: 
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
+  AppTextInput: NoteInput,
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
+  Button: ({ label, onPress }: { label: string; onPress?: () => void }) => (
+    <button type="button" onClick={onPress}>
+      {label}
+    </button>
+  ),
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
@@ -230,6 +251,160 @@ it("renders urgency badges on the corresponding question rows", () => {
     ]);
   } finally {
     act(() => root.unmount());
+  }
+});
+
+// # catches: rendering separate series rows, following input order, using a closed member's
+// urgency, or offering Next in series without opening the next question.
+// # reaches: the first member is submitted, the series still has an open member and Next selects it.
+it("groups a mobile question series and advances from the answer sheet", async () => {
+  submit.mockReset().mockResolvedValue({ _tag: "Success" });
+  const series = { id: "release", title: "Release checks" };
+  const makeQuestion = (
+    id: string,
+    text: string,
+    position: number,
+    questionNumber: string,
+    urgency: "blocking" | "waiting",
+  ) => ({
+    ...entry,
+    question: {
+      ...entry.question,
+      requestId: RuntimeRequestId.make(id),
+      createdAt: DateTime.makeUnsafe(position === 1 ? 1000 : 0),
+      series: { ...series, position },
+      questionNumber,
+      urgency,
+      questions: [{ id: "platform", header: text, question: text, options: [] }],
+    },
+  });
+  const first = makeQuestion("series-platform", "Pick the platform", 1, "Q-02", "blocking");
+  const next = makeQuestion("series-channel", "Pick the channel", 2, "Q-01", "waiting");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const action = (text: RegExp) => {
+    const target = [...host.querySelectorAll<HTMLElement>('button, [role="button"]')].find(
+      (element) =>
+        text.test(element.getAttribute("aria-label") ?? "") || text.test(element.textContent ?? ""),
+    );
+    expect(target, String(text)).toBeDefined();
+    return target!;
+  };
+
+  try {
+    act(() =>
+      root.render(
+        <QuestionInboxShelf
+          entries={[next, first, entry]}
+          projectByKey={new Map()}
+          now="1970-01-01T00:01:00.000Z"
+          environmentLabel={() => "Development"}
+          onOpenThread={vi.fn()}
+        />,
+      ),
+    );
+    const grouped = action(/Release checks/);
+    expect(grouped.textContent).toContain("0 of 2 answered");
+    expect(grouped.textContent).toContain("Blocking");
+    expect(action(/Which platform\?/).textContent).toContain("Waiting");
+    await act(async () => grouped.click());
+
+    const ordered = [...host.querySelectorAll<HTMLElement>('button, [role="button"]')]
+      .map((element) => element.textContent)
+      .filter((label) => label?.includes("Pick the"));
+    expect(ordered).toEqual([
+      expect.stringContaining("Pick the platform"),
+      expect.stringContaining("Pick the channel"),
+    ]);
+    await act(async () => action(/Pick the platform/).click());
+    await act(async () => host.querySelector<HTMLButtonElement>("#submit")!.click());
+    expect(submit).toHaveBeenNthCalledWith(1, {
+      environmentId,
+      input: { threadId, requestId: first.question.requestId, answers: { platform: "Android" } },
+    });
+    expect(action(/Release checks/).textContent).toContain("1 of 2 answered");
+    expect(action(/Release checks/).textContent).toContain("Waiting");
+    await act(async () => action(/Next(?::| in series)/).click());
+    await act(async () => host.querySelector<HTMLButtonElement>("#submit")!.click());
+    expect(submit).toHaveBeenNthCalledWith(2, {
+      environmentId,
+      input: { threadId, requestId: next.question.requestId, answers: { platform: "Android" } },
+    });
+  } finally {
+    act(() => root.unmount());
+    submit.mockReset();
+  }
+});
+
+// # catches: treating supersession as a stale submission, dropping the draft on remount,
+// or submitting the note to the original request.
+// # reaches: the owner types in the old sheet, then a shell update replaces its pending request.
+it("switches an open mobile answer sheet to its replacement and keeps the draft note", async () => {
+  submit.mockReset().mockResolvedValue({ _tag: "Success" });
+  const original = { ...entry, question: { ...entry.question, questionNumber: "Q-10" } };
+  const replacement = {
+    ...entry,
+    question: {
+      ...entry.question,
+      requestId: RuntimeRequestId.make("series-replacement"),
+      questionNumber: "Q-11",
+      supersedes: [original.question.requestId],
+      questions: [
+        {
+          id: "platform",
+          header: "Release platform",
+          question: "Which platform for the release?",
+          options: [],
+        },
+      ],
+    },
+  };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (entries: ComponentProps<typeof QuestionInboxShelf>["entries"]) =>
+    act(() =>
+      root.render(
+        <QuestionInboxShelf
+          entries={entries}
+          projectByKey={new Map()}
+          now="1970-01-01T00:01:00.000Z"
+          environmentLabel={() => "Development"}
+          onOpenThread={vi.fn()}
+        />,
+      ),
+    );
+  const draft = () => {
+    const input = host.querySelector<HTMLInputElement>("input[placeholder*='Note']");
+    expect(input).not.toBeNull();
+    return input!;
+  };
+
+  try {
+    render([original]);
+    const row = host.querySelector<HTMLElement>('[role="button"]');
+    expect(row?.textContent).toContain("Which platform?");
+    await act(async () => row!.click());
+    const note = "Use the existing beta build.";
+    const input = draft();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, note);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(draft().value).toBe(note);
+
+    render([replacement]);
+    expect(host.textContent).toContain("Q-10 was replaced by Q-11 while you were answering.");
+    expect(draft().value).toBe(note);
+    await act(async () => host.querySelector<HTMLButtonElement>("#submit")!.click());
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        environmentId,
+        input: expect.objectContaining({ threadId, requestId: replacement.question.requestId }),
+      }),
+    );
+  } finally {
+    act(() => root.unmount());
+    submit.mockReset();
   }
 });
 
