@@ -1625,13 +1625,40 @@ export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQu
 
 export const OrchestrationV2QuestionUrgency = Schema.Literals(["blocking", "waiting", "default"]);
 
-export const OrchestrationV2PendingQuestionCard = Schema.Struct({
+export const OrchestrationV2QuestionSeries = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: Schema.optional(TrimmedNonEmptyString),
+  position: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2QuestionSeries = typeof OrchestrationV2QuestionSeries.Type;
+
+/** `Q-01` to `Q-99`, assigned by the server per thread. */
+export const OrchestrationV2QuestionNumber = Schema.String.check(Schema.isPattern(/^Q-\d{2}$/));
+export type OrchestrationV2QuestionNumber = typeof OrchestrationV2QuestionNumber.Type;
+
+const OrchestrationV2PendingQuestionCardFields = {
   requestId: RuntimeRequestId,
   turnItemId: Schema.optional(TurnItemId),
   questions: Schema.Array(OrchestrationV2UserInputQuestion),
   kind: Schema.Literals(["blocking", "async"]),
   urgency: Schema.optional(OrchestrationV2QuestionUrgency),
+  questionNumber: Schema.optional(OrchestrationV2QuestionNumber),
+  series: Schema.optional(OrchestrationV2QuestionSeries),
+  supersedes: Schema.optional(Schema.Array(RuntimeRequestId)),
   createdAt: Schema.DateTimeUtc,
+} as const;
+
+/** A superseded question that can still receive a late answer, nested under its replacement. */
+export const OrchestrationV2ReplacedQuestionCard = Schema.Struct({
+  ...OrchestrationV2PendingQuestionCardFields,
+  supersededBy: RuntimeRequestId,
+});
+export type OrchestrationV2ReplacedQuestionCard = typeof OrchestrationV2ReplacedQuestionCard.Type;
+
+export const OrchestrationV2PendingQuestionCard = Schema.Struct({
+  ...OrchestrationV2PendingQuestionCardFields,
+  /** Superseded questions that stay answerable until this question is answered. */
+  replaces: Schema.optional(Schema.Array(OrchestrationV2ReplacedQuestionCard)),
 });
 export type OrchestrationV2PendingQuestionCard = typeof OrchestrationV2PendingQuestionCard.Type;
 
@@ -2034,6 +2061,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
     questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
     responseMode: Schema.optional(Schema.Literal("message")),
     urgency: Schema.optional(OrchestrationV2QuestionUrgency),
+    questionNumber: Schema.optional(OrchestrationV2QuestionNumber),
+    series: Schema.optional(OrchestrationV2QuestionSeries),
+    supersedes: Schema.optional(Schema.Array(RuntimeRequestId)),
+    supersededBy: Schema.optional(RuntimeRequestId),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3020,6 +3051,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
     responseMode: Schema.optional(Schema.Literal("message")),
     urgency: Schema.optional(OrchestrationV2QuestionUrgency),
+    questionNumber: Schema.optional(OrchestrationV2QuestionNumber),
+    series: Schema.optional(OrchestrationV2QuestionSeries),
+    supersedes: Schema.optional(Schema.Array(RuntimeRequestId)),
+    supersededBy: Schema.optional(RuntimeRequestId),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4039,6 +4074,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     requestId: RuntimeRequestId,
     question: OrchestrationV2UserInputQuestion,
     urgency: Schema.optional(OrchestrationV2QuestionUrgency),
+    series: Schema.optional(OrchestrationV2QuestionSeries),
+    supersedes: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.work-queue.set"),

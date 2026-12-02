@@ -35,6 +35,7 @@ import {
   MessageId,
   NodeId,
   type ModelSelection,
+  isAsyncQuestionRequestId,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2LimitRecoveryUpdate,
@@ -244,6 +245,12 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  isQuestionItem,
+  nextQuestionNumber,
+  renderAnswerMessage,
+  type QuestionItem,
+} from "./QuestionSeries.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -786,7 +793,10 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
     Schema.Union([
       Schema.String,
       Schema.Array(Schema.String),
-      Schema.Struct({ answers: Schema.Array(Schema.String) }),
+      Schema.Struct({
+        answers: Schema.Array(Schema.String),
+        note: Schema.optional(Schema.String),
+      }),
     ]),
   ),
 );
@@ -2065,7 +2075,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       for (const threadId of requested.keys()) {
         const thread = yield* findThread(threadId);
-        if (thread === null || thread.deletedAt !== null || !isListedThreadLineage(thread.lineage)) {
+        if (
+          thread === null ||
+          thread.deletedAt !== null ||
+          !isListedThreadLineage(thread.lineage)
+        ) {
           return yield* new OrchestratorRecoveryRegistrationRefused({
             code: "thread_not_found",
             message: `No visible top-level thread has ID ${threadId} on this server.`,
@@ -2141,7 +2155,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...registered.filter(
           ({ threadId, membership }) => changes.get(threadId)?.role !== membership.role,
         ),
-        ...Array.from(changes, ([threadId, membership]) => ({ threadId, membership, deleted: false })),
+        ...Array.from(changes, ([threadId, membership]) => ({
+          threadId,
+          membership,
+          deleted: false,
+        })),
       ]);
       const occurredAt = yield* DateTime.now;
       const write = emit(events, command);
@@ -12110,6 +12128,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
 
+      // A numbered question tells the agent which question the answer is for; others keep the
+      // original wording. The text is fixed here and stored on the answer message.
+      let numberedAnswerText: string | undefined;
+      if (
+        runtimeRequest.responseCapability.type === "message" &&
+        resolvedNodeStatus !== "cancelled" &&
+        approvalTurnItem?.type === "user_input_request" &&
+        approvalTurnItem.questionNumber !== undefined &&
+        approvalTurnItem.questions.length === 1
+      ) {
+        const { turnItems: threadItems, runtimeRequests: threadRequests } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems", "runtimeRequests"], {
+            turnItemTypes: ["user_input_request"],
+          })
+          .pipe(mapDispatchError(command));
+        const questionId = approvalTurnItem.questions[0]!.id;
+        numberedAnswerText = renderAnswerMessage({
+          item: approvalTurnItem,
+          items: threadItems.filter(isQuestionItem),
+          openRequestIds: new Set(
+            threadRequests
+              .filter((request) => request.status === "pending")
+              .map((request) => request.id),
+          ),
+          rawAnswer: command.answers?.[questionId],
+          hasAttachments: (command.attachmentsByQuestionId?.[questionId]?.length ?? 0) > 0,
+        });
+      }
+
       const now = yield* DateTime.now;
       const resolvedRequest = {
         ...runtimeRequest,
@@ -12294,7 +12341,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: MessageId.make(`async-answer:${command.requestId}`),
-          text: replies.join("\n\n"),
+          text: numberedAnswerText ?? replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
@@ -16851,6 +16898,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const ordinal = yield* projectionStore
           .getNextTurnItemOrdinal(command.threadId)
           .pipe(mapDispatchError(command));
+        // Numbering and superseding read and write the thread's questions, so they run under its lock.
+        const { turnItems: threadItems, runtimeRequests: threadRequests } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems", "runtimeRequests"], {
+            turnItemTypes: ["user_input_request"],
+          })
+          .pipe(mapDispatchError(command));
+        const questionItems = threadItems.filter(isQuestionItem);
+        const pendingRequestIds = new Set(
+          threadRequests
+            .filter((request) => request.status === "pending")
+            .map((request) => request.id),
+        );
+        const supersedes = [...new Set(command.supersedes ?? [])];
+        const supersededItems: Array<QuestionItem> = [];
+        for (const target of supersedes) {
+          const targetItem = questionItems.find((item) => item.requestId === target);
+          if (
+            targetItem === undefined ||
+            !isAsyncQuestionRequestId(target) ||
+            !pendingRequestIds.has(target) ||
+            targetItem.supersededBy !== undefined
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Only an open question in this thread can be superseded. ${target} is not one.`,
+            });
+          }
+          supersededItems.push(targetItem);
+        }
+        const questionNumber = nextQuestionNumber(
+          questionItems,
+          (item) => item.supersededBy === undefined && pendingRequestIds.has(item.requestId),
+        );
         const now = yield* DateTime.now;
         const nodeId = NodeId.make(`ask-async-node:${command.requestId}`);
         const runId = context.run?.id ?? null;
@@ -16923,8 +17004,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             questions: [command.question],
             responseMode: "message",
             ...(command.urgency === undefined ? {} : { urgency: command.urgency }),
+            questionNumber,
+            ...(command.series === undefined ? {} : { series: command.series }),
+            ...(supersedes.length === 0 ? {} : { supersedes }),
           },
         });
+        for (const replaced of supersededItems) {
+          yield* write({
+            ...common,
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            ...(replaced.runId === null ? {} : { runId: replaced.runId }),
+            ...(replaced.nodeId === null ? {} : { nodeId: replaced.nodeId }),
+            payload: {
+              ...replaced,
+              status: "cancelled",
+              supersededBy: command.requestId,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        }
         break;
       }
       case "thread.work-queue.set": {

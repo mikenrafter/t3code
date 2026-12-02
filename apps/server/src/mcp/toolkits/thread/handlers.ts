@@ -157,7 +157,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     }),
   ),
   ask_async: McpToolAccess.actsAsCaller(
-    Effect.fn("mcp.askAsync")(function* ({ blocking: _blocking, urgency, ...question }) {
+    Effect.fn("mcp.askAsync")(function* ({
+      blocking: _blocking,
+      urgency,
+      series,
+      supersedes,
+      ...question
+    }) {
       const {
         caller: { id: threadId },
         threads,
@@ -172,6 +178,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           requestId,
           question,
           ...(urgency === undefined ? {} : { urgency }),
+          ...(series === undefined ? {} : { series }),
+          ...(supersedes === undefined || supersedes.length === 0 ? {} : { supersedes }),
         })
         .pipe(Effect.mapError(dispatchFailure));
       return { requestId };
@@ -179,7 +187,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   ask_status: McpToolAccess.readsAsCaller(
     Effect.fn("mcp.askStatus")(function* ({ requestId }) {
-      const { projection } = yield* readThread(undefined, ["runtimeRequests"]);
+      const { projection } = yield* readThread(undefined, ["runtimeRequests", "turnItems"]);
+      const supersededBy = projection.turnItems.find(
+        (item) => item.type === "user_input_request" && item.requestId === requestId,
+      );
       const request = projection.runtimeRequests.find(
         (candidate) =>
           candidate.id === requestId &&
@@ -187,6 +198,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           candidate.kind === "user_input" &&
           candidate.responseCapability.type === "message",
       );
+      const by =
+        supersededBy?.type === "user_input_request" ? supersededBy.supersededBy : undefined;
+      if (request !== undefined && by !== undefined)
+        return {
+          status: "superseded" as const,
+          by,
+          ...(request.status === "resolved" && request.answers !== undefined
+            ? { answers: request.answers }
+            : {}),
+        };
       if (request?.status === "pending") return { status: "open" as const };
       if (request?.status === "resolved" && request.decision === "cancel")
         return { status: "dismissed" as const };

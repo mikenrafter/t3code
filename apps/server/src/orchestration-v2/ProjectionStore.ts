@@ -33,6 +33,7 @@ import type {
   OrchestrationV2ExecutionNode,
   OrchestrationV2PlanArtifact,
   OrchestrationV2PendingQuestionCard,
+  OrchestrationV2ReplacedQuestionCard,
   OrchestrationV2PendingSecretQuestionCard,
   OrchestrationV2PendingRuntimeRequestSummary,
   PlanId,
@@ -9615,9 +9616,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
     const decodePendingQuestionRows = Effect.fn("ProjectionStore.decodePendingQuestionRows")(
       function* (rows: Effect.Success<ReturnType<typeof readPendingQuestionRows>>) {
-        const questions: Array<
-          OrchestrationV2PendingQuestionCard & { readonly threadId: ThreadId }
-        > = [];
+        type Card = OrchestrationV2PendingQuestionCard & { readonly threadId: ThreadId };
+        const questions: Array<Card> = [];
+        const replaced = new Map<RuntimeRequestId, Array<OrchestrationV2ReplacedQuestionCard>>();
         const seen = new Set<RuntimeRequestId>();
         for (const row of rows) {
           const request = yield* decodeRuntimeRequestPayload(row.request_json);
@@ -9625,17 +9626,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const item = yield* decodeTurnItemPayload(row.item_json);
           if (item.type !== "user_input_request" || item.questions.length === 0) continue;
           seen.add(request.id);
-          questions.push({
-            threadId: row.thread_id,
+          const card = {
             requestId: request.id,
             turnItemId: item.id,
             questions: item.questions,
             kind: request.responseCapability.type === "live" ? "blocking" : "async",
             ...(item.urgency === undefined ? {} : { urgency: item.urgency }),
+            ...(item.questionNumber === undefined ? {} : { questionNumber: item.questionNumber }),
+            ...(item.series === undefined ? {} : { series: item.series }),
+            ...(item.supersedes === undefined ? {} : { supersedes: item.supersedes }),
             createdAt: request.createdAt,
-          });
+          } as const;
+          if (item.supersededBy !== undefined) {
+            // A superseded question stays answerable under its replacement, not in the shelf.
+            replaced.set(item.supersededBy, [
+              ...(replaced.get(item.supersededBy) ?? []),
+              { ...card, supersededBy: item.supersededBy },
+            ]);
+            continue;
+          }
+          questions.push({ threadId: row.thread_id, ...card });
         }
-        return questions;
+        return questions.map((card) => {
+          const nested = replaced.get(card.requestId);
+          return nested === undefined ? card : { ...card, replaces: nested };
+        });
       },
     );
 
@@ -10348,7 +10363,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const [rows, secretQuestionsByThread, recoveryMembershipRows] = yield* Effect.all([
               readPendingQuestionRows(targetThreadIds),
               readPendingSecretQuestions(targetThreadIds),
-              selectRecoveryMemberships(sql, target.has_recovery_membership === 0 ? [] : [threadId]),
+              selectRecoveryMemberships(
+                sql,
+                target.has_recovery_membership === 0 ? [] : [threadId],
+              ),
             ]);
             const questions = yield* decodePendingQuestionRows(rows);
             const secretQuestions = secretQuestionsByThread.get(threadId);

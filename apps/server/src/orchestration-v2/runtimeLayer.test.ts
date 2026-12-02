@@ -15269,6 +15269,8 @@ it.effect("replays question series and skips an occupied number when wrapping af
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         yield* createInboxPilotThread(threadId);
         yield* createInboxPilotThread(other);
+        yield* startInboxPilotRun(threadId);
+        yield* startInboxPilotRun(other);
 
         const cursor = yield* orchestrator.getThreadEventSequence(threadId);
         const first = yield* askPilotQuestion(threadId, { series });
@@ -15279,8 +15281,10 @@ it.effect("replays question series and skips an occupied number when wrapping af
             Stream.runHead,
             Effect.map(Option.getOrThrow),
           );
-        const wire = yield* Schema.encodeEffect(OrchestrationV2ThreadStreamItem)(
-          threadStreamEventItem(projectStoredEventForWire(stored)),
+        const wire = yield* Schema.decodeUnknownEffect(OrchestrationV2ThreadStreamItem)(
+          yield* Schema.encodeEffect(OrchestrationV2ThreadStreamItem)(
+            threadStreamEventItem(projectStoredEventForWire(stored)),
+          ),
         );
         assert.notProperty(ThreadToolkit.tools.ask_async.parametersSchema.fields, "questionNumber");
         assert.deepInclude(wire.kind === "event" ? wire.event.payload : undefined, {
@@ -15347,6 +15351,8 @@ it.effect("replays question series and skips an occupied number when wrapping af
           (yield* callInboxPilotTool(threadId, "ask_status", freed)).structuredContent,
           { status: "dismissed" },
         );
+        // Reconciliation ended the asking run; a new one lets the agent ask again.
+        yield* startInboxPilotRun(threadId, `${threadId}:restarted`);
         const last = yield* askPilotQuestion(threadId);
         const wrapped = yield* askPilotQuestion(threadId);
         const updatedShell = yield* orchestrator.getThreadShell(threadId);
@@ -15380,6 +15386,7 @@ it.effect("keeps a late answer while both supersession links point to the open r
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const threadId = ThreadId.make("series-late-answer");
     yield* createInboxPilotThread(threadId);
+    const askingRun = yield* startInboxPilotRun(threadId);
     const original = yield* askPilotQuestion(threadId, {
       id: "qs-x",
       header: "Three measures",
@@ -15398,6 +15405,7 @@ it.effect("keeps a late answer while both supersession links point to the open r
       );
     }
 
+    yield* endInboxPilotRun(askingRun, "series-late-answer");
     const commandId = CommandId.make("series-late-answer:respond");
     yield* orchestrator.dispatch({
       type: "runtime-request.respond",
@@ -15406,7 +15414,10 @@ it.effect("keeps a late answer while both supersession links point to the open r
       requestId: original.requestId,
       answers: { "qs-x": "three" },
     });
-    const { messages, runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const { turnItems } = projection;
+    const messages = projection.messages.filter(({ id }) => id !== askingRun.userMessageId);
+    const runs = projection.runs.filter(({ id }) => id !== askingRun.id);
     assert.deepEqual(
       messages.map(({ text }) => text),
       [
@@ -15452,6 +15463,8 @@ it.effect("identifies and orders the delivered answer and its remaining series s
     const other = ThreadId.make("other-series-answer-golden");
     yield* createInboxPilotThread(threadId);
     yield* createInboxPilotThread(other);
+    const askingRun = yield* startInboxPilotRun(threadId);
+    yield* startInboxPilotRun(other);
     const series = { id: "release", title: "Release checks" };
     const old = yield* askPilotQuestion(threadId, { header: "Original scope" });
     yield* askPilotQuestion(threadId, {
@@ -15495,9 +15508,10 @@ it.effect("identifies and orders the delivered answer and its remaining series s
       requestId: answered.requestId,
       answers: { platform: { answers: ["android"], note: "Include the beta build." } },
     });
+    yield* endInboxPilotRun(askingRun, "series-answer-golden");
     const { messages } = yield* orchestrator.getThreadProjection(threadId);
     assert.deepEqual(
-      messages.map(({ text }) => text),
+      messages.filter(({ id }) => id.startsWith("async-answer:")).map(({ text }) => text),
       [
         '[Answer · Q-04 · Platform · id platform · series "Release checks" 2/5]\n' +
           "Chosen: Android only (value: android)\n" +
@@ -15519,6 +15533,8 @@ it.effect("rejects supersession of an answered, dismissed, or foreign question a
     const other = ThreadId.make("series-foreign-target");
     yield* createInboxPilotThread(threadId);
     yield* createInboxPilotThread(other);
+    yield* startInboxPilotRun(threadId);
+    yield* startInboxPilotRun(other);
     const control = yield* askPilotQuestion(threadId);
     const answered = yield* askPilotQuestion(threadId);
     const dismissed = yield* askPilotQuestion(threadId);
@@ -15585,6 +15601,7 @@ it.effect("rejects a racing supersession when the answer has reached commit firs
     const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const threadId = ThreadId.make("series-answer-race");
     yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
     const original = yield* askPilotQuestion(threadId);
     const answerCommand = CommandId.make("series-answer-race:answer");
     const answerReady = yield* Deferred.make<void>();
@@ -15657,7 +15674,10 @@ it.effect("rejects a racing supersession when the answer has reached commit firs
       projection.runtimeRequests.map(({ id }) => id),
       [original.requestId],
     );
-    assert.lengthOf(projection.messages, 1);
+    assert.lengthOf(
+      projection.messages.filter(({ id }) => id.startsWith("async-answer:")),
+      1,
+    );
   }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
 );
 
@@ -15987,6 +16007,27 @@ const startInboxPilotRun = Effect.fnUntraced(function* (caller: ThreadId, key = 
     ],
   });
   return run;
+});
+
+// An MCP caller must own a live run to ask; answers then arrive after that run has ended.
+const endInboxPilotRun = Effect.fnUntraced(function* (
+  run: Effect.Success<ReturnType<typeof startInboxPilotRun>>,
+  key: string,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`${key}:ended`),
+        type: "run.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      },
+    ],
+  });
 });
 
 // why: an old or foreign writer must not overwrite ordered work owned by the current thread.

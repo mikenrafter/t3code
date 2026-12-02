@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpEnvironmentTarget,
   OrchestrationV2WorkQueue,
+  OrchestrationV2QuestionSeries,
   OrchestrationV2QuestionUrgency,
   OrchestrationV2UserInputQuestion,
   ScheduledTaskId,
@@ -282,6 +283,18 @@ const AskAsyncTool = Tool.make("ask_async", {
           "Inbox badge. Use blocking when dependent work needs an answer, waiting when other work can continue, and default when a fallback applies. The tool always returns immediately. Omit for waiting.",
       }),
     ),
+    series: Schema.optional(
+      OrchestrationV2QuestionSeries.annotate({
+        description:
+          "Group related questions. Questions in this thread that share an id form one series, ordered by position and then by creation time. Reuse an earlier id to join its series.",
+      }),
+    ),
+    supersedes: Schema.optional(
+      Schema.Array(RuntimeRequestId).annotate({
+        description:
+          "Open questions in this thread that this one replaces. They close as superseded; a late answer to one is still delivered to you, marked as superseded. Answered, dismissed or foreign questions are rejected.",
+      }),
+    ),
   }),
   success: Schema.Struct({ requestId: RuntimeRequestId }),
 }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -293,6 +306,11 @@ const AskStatusTool = Tool.make("ask_status", {
   success: Schema.Union([
     Schema.Struct({ status: Schema.Literals(["open", "dismissed"]) }),
     Schema.Struct({ status: Schema.Literal("answered"), answers: ProviderUserInputAnswers }),
+    Schema.Struct({
+      status: Schema.Literal("superseded"),
+      by: RuntimeRequestId,
+      answers: Schema.optional(ProviderUserInputAnswers),
+    }),
   ]),
 })
   .annotate(Tool.Readonly, true)
