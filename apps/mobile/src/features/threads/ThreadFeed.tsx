@@ -1,4 +1,9 @@
-import { compactAnswerLabel, parseAnswerMessage } from "@t3tools/shared/questionAnswerMessage";
+import {
+  compactAnswerBody,
+  compactAnswerLabel,
+  parseAnswerMessage,
+} from "@t3tools/shared/questionAnswerMessage";
+import { QuestionNumberPill } from "./QuestionNumberPill";
 import {
   isAsyncQuestionRequestId,
   type OrchestrationV2WorkQueue,
@@ -1758,11 +1763,12 @@ function OpenSenderThreadButton(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-/** A numbered answer as one line; it opens to the exact text the agent received. */
+/** A numbered answer as one row; it opens to the exact text the agent received. */
 function ThreadAnswerMessageRow(props: {
   readonly text: string;
   readonly label: string;
+  readonly questionNumber: string;
+  readonly body: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
@@ -1796,9 +1802,9 @@ function ThreadAnswerMessageRow(props: {
             props.onToggle();
           }}
         >
-          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-            ✓ {props.label}
-          </Text>
+          <Text className="text-sm text-user-bubble-foreground">✓</Text>
+          <QuestionNumberPill number={props.questionNumber} muted />
+          <Text className="min-w-0 shrink text-sm text-user-bubble-foreground">{props.body}</Text>
           <ThreadDisclosureChevron
             expanded={props.expanded}
             collapsedDirection="down"
@@ -1818,6 +1824,7 @@ function ThreadAnswerMessageRow(props: {
   );
 }
 
+/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
   readonly text: string;
@@ -2468,6 +2475,8 @@ function renderFeedEntry(
         <ThreadAnswerMessageRow
           text={message.text}
           label={compactAnswerLabel(answerMessage)}
+          questionNumber={answerMessage.questionNumber}
+          body={compactAnswerBody(answerMessage)}
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
           bubbleColor={userBubbleColor}

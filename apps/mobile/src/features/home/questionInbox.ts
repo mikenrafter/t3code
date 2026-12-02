@@ -15,6 +15,8 @@ export type MobileInboxQuestion = OrchestrationV2PendingQuestion & {
   readonly secret?: true;
   /** Set on a superseded question opened from under its replacement, to deliver a late answer. */
   readonly supersededBy?: RuntimeRequestId;
+  /** What the owner chose in a late answer to this superseded question, once one was sent. */
+  readonly lateAnswer?: string;
 };
 
 export function inboxQuestionsForThread(thread: EnvironmentThreadShell): MobileInboxQuestion[] {
@@ -110,6 +112,13 @@ export function questionUrgency(
 
 const URGENCY_RANK: Record<QuestionUrgency, number> = { blocking: 0, waiting: 1, default: 2 };
 
+/** An answered member of a series, shown greyed with a check mark in the expanded series card. */
+export interface AnsweredSeriesRow {
+  readonly key: string;
+  readonly questionNumber: string | undefined;
+  readonly header: string;
+}
+
 export interface SeriesGroup<Entry> {
   readonly key: string;
   readonly title: string;
@@ -117,6 +126,8 @@ export interface SeriesGroup<Entry> {
   readonly open: ReadonlyArray<Entry>;
   readonly total: number;
   readonly answered: number;
+  /** Answered members: the server's list plus the ones this device answered since the last shell. */
+  readonly answeredRows: ReadonlyArray<AnsweredSeriesRow>;
   readonly urgency: QuestionUrgency;
 }
 
@@ -127,7 +138,16 @@ export type ShelfItem<Entry> =
 type SeriesEntry = {
   readonly question: Pick<
     OrchestrationV2PendingQuestion,
-    "environmentId" | "threadId" | "kind" | "urgency" | "series" | "createdAt"
+    | "environmentId"
+    | "threadId"
+    | "requestId"
+    | "kind"
+    | "urgency"
+    | "series"
+    | "seriesProgress"
+    | "questionNumber"
+    | "questions"
+    | "createdAt"
   >;
 };
 
@@ -149,8 +169,11 @@ export function compareSeriesMembers(left: SeriesEntry, right: SeriesEntry): num
 
 /**
  * Questions of one series become one shelf item, placed where the series' first listed member sits.
- * A series with a single member stays an ordinary row. `isAnswered` marks members this device has
- * answered, which stay in `total` and `answered` until the server drops them.
+ * The counts come from the server (`seriesProgress`), so a device that missed an answer still shows
+ * the real progress. `isAnswered` marks members this device has answered but the shell has not yet
+ * dropped; they add to the server's counts until it does. A series stays grouped while its total is
+ * two or more, even with one member left open. Without server counts (an older server) the group is
+ * the members on the shelf.
  */
 export function groupInboxSeries<Entry extends SeriesEntry>(
   entries: ReadonlyArray<Entry>,
@@ -167,21 +190,43 @@ export function groupInboxSeries<Entry extends SeriesEntry>(
     if (isAnswered(entry)) continue;
     const key = seriesKey(entry);
     const all = key === null ? undefined : members.get(key);
-    if (key === null || all === undefined || all.length < 2) {
+    const progress = all?.find((member) => member.question.seriesProgress !== undefined)?.question
+      .seriesProgress;
+    const total = progress?.total ?? all?.length ?? 0;
+    if (key === null || all === undefined || total < 2) {
       items.push({ type: "entry", entry });
       continue;
     }
     if (placed.has(key)) continue;
     placed.add(key);
     const open = all.filter((member) => !isAnswered(member)).toSorted(compareSeriesMembers);
+    const answeredHere = all.filter(isAnswered).toSorted(compareSeriesMembers);
+    const serverAnswered = progress?.answeredMembers ?? [];
     items.push({
       type: "series",
       group: {
         key,
-        title: entry.question.series?.title ?? entry.question.series?.id ?? "",
+        title:
+          entry.question.series?.title ??
+          all.find((member) => member.question.series?.title !== undefined)?.question.series
+            ?.title ??
+          entry.question.series?.id ??
+          "",
         open,
-        total: all.length,
-        answered: all.length - open.length,
+        total,
+        answered: (progress?.answered ?? 0) + answeredHere.length,
+        answeredRows: [
+          ...serverAnswered.map((member) => ({
+            key: member.requestId,
+            questionNumber: member.questionNumber,
+            header: member.header,
+          })),
+          ...answeredHere.map((member) => ({
+            key: member.question.requestId,
+            questionNumber: member.question.questionNumber,
+            header: member.question.questions[0]?.header ?? "",
+          })),
+        ],
         urgency: open
           .map((member) => questionUrgency(member.question))
           .reduce((best, urgency) => (URGENCY_RANK[urgency] < URGENCY_RANK[best] ? urgency : best)),

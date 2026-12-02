@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { Plural, T, useGT, Var } from "gt-react-native";
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -68,6 +68,8 @@ export interface PendingUserInputCardProps {
   ) => void;
   readonly onSubmit: () => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
+  /** Shown below the options and above the buttons, such as a note field. */
+  readonly beforeActions?: ReactNode;
 }
 
 function proseDirectionStyle(text: string, setDirection: TextDirection | undefined) {
@@ -384,6 +386,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           );
         })}
       </ScrollView>
+      {props.beforeActions}
       <View className={props.onOpenThread ? "flex-row gap-2" : undefined}>
         {props.onOpenThread ? (
           <View className="flex-1">

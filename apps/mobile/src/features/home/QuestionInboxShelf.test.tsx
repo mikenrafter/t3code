@@ -29,7 +29,19 @@ const { refresh, submit, dismiss, dismissedTarget, NoteInput } = vi.hoisted(() =
 }));
 
 vi.mock("react-native", () => {
-  const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Container = ({
+    children,
+    className,
+    accessibilityState,
+  }: {
+    children?: ReactNode;
+    className?: string;
+    accessibilityState?: { disabled?: boolean };
+  }) => (
+    <div data-class={className} aria-disabled={accessibilityState?.disabled}>
+      {children}
+    </div>
+  );
   return {
     KeyboardAvoidingView: Container,
     Modal: Container,
@@ -38,15 +50,25 @@ vi.mock("react-native", () => {
     Pressable: ({
       accessibilityLabel,
       accessibilityRole,
+      disabled,
       onPress,
       children,
     }: {
       accessibilityLabel?: string;
       accessibilityRole?: string;
+      disabled?: boolean;
       onPress?: () => void;
       children?: ReactNode;
     }) => (
-      <div aria-label={accessibilityLabel} role={accessibilityRole} onClick={onPress}>
+      <div
+        aria-label={accessibilityLabel}
+        role={accessibilityRole}
+        // The innermost pressable takes the touch, as in React Native.
+        onClick={(event) => {
+          event.stopPropagation();
+          if (!disabled) onPress?.();
+        }}
+      >
         {children}
       </div>
     ),
@@ -119,12 +141,14 @@ vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppTextInput: NoteInput,
-  AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  AppText: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <span data-class={className}>{children}</span>
+  ),
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: ({ label, onPress }: { label: string; onPress?: () => void }) => (
-    <button type="button" onClick={onPress}>
+  Button: ({ label, onPress, tone }: { label: string; onPress?: () => void; tone?: string }) => (
+    <button type="button" data-tone={tone} onClick={onPress}>
       {label}
     </button>
   ),
@@ -172,8 +196,14 @@ vi.mock("../../state/use-selected-thread-requests", () => ({
   }),
 }));
 vi.mock("../threads/PendingUserInputCard", () => ({
-  PendingUserInputCard: (props: { onSubmit: () => void; onDismiss: () => void }) => (
+  PendingUserInputCard: (props: {
+    onSubmit: () => void;
+    onDismiss: () => void;
+    beforeActions?: ReactNode;
+  }) => (
     <>
+      <div data-options />
+      {props.beforeActions}
       <button type="button" id="submit" onClick={props.onSubmit}>
         Submit
       </button>
@@ -307,7 +337,7 @@ it("groups a mobile question series and advances from the answer sheet", async (
     expect(grouped.textContent).toContain("0 of 2 answered");
     expect(grouped.textContent).toContain("Blocking");
     expect(action(/Which platform\?/).textContent).toContain("Waiting");
-    await act(async () => grouped.click());
+    // The series card opens expanded (v3.1), so its members are listed without a tap.
 
     const ordered = [...host.querySelectorAll<HTMLElement>('button, [role="button"]')]
       .map((element) => element.textContent)
@@ -349,6 +379,17 @@ it("switches an open mobile answer sheet to its replacement and keeps the draft 
       requestId: RuntimeRequestId.make("series-replacement"),
       questionNumber: "Q-11",
       supersedes: [original.question.requestId],
+      // The server nests the replaced question inside its replacement, as it does here.
+      replaces: [
+        {
+          requestId: original.question.requestId,
+          questions: original.question.questions,
+          kind: "async" as const,
+          createdAt: original.question.createdAt,
+          questionNumber: original.question.questionNumber!,
+          supersededBy: RuntimeRequestId.make("series-replacement"),
+        },
+      ],
       questions: [
         {
           id: "platform",
@@ -405,6 +446,283 @@ it("switches an open mobile answer sheet to its replacement and keeps the draft 
   } finally {
     act(() => root.unmount());
     submit.mockReset();
+  }
+});
+
+const seriesFixture = (
+  id: string,
+  number: string,
+  text: string,
+  extra: Record<string, unknown> = {},
+) => ({
+  ...entry,
+  question: {
+    ...entry.question,
+    requestId: RuntimeRequestId.make(id),
+    createdAt: DateTime.makeUnsafe(Number(number.slice(2))),
+    questionNumber: number,
+    series: { id: "release", title: "Release checks" },
+    questions: [
+      {
+        id: "platform",
+        header: text,
+        question: text,
+        options: [
+          { label: "Android", description: "Android" },
+          { label: "Web", description: "Web" },
+        ],
+      },
+    ],
+    ...extra,
+  },
+});
+const progress = (answered: number, total: number, position: number, rows: string[] = []) => ({
+  seriesProgress: {
+    answered,
+    total,
+    position,
+    answeredMembers: rows.map((number) => ({
+      requestId: RuntimeRequestId.make(`done-${number}`),
+      questionNumber: number,
+      header: `Done ${number}`,
+    })),
+  },
+});
+
+const mountShelf = (entries: ComponentProps<typeof QuestionInboxShelf>["entries"]) => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (next: ComponentProps<typeof QuestionInboxShelf>["entries"]) =>
+    act(() =>
+      root.render(
+        <QuestionInboxShelf
+          entries={next}
+          projectByKey={new Map()}
+          now="1970-01-01T00:01:00.000Z"
+          environmentLabel={() => "Development"}
+          onOpenThread={vi.fn()}
+        />,
+      ),
+    );
+  render(entries);
+  const press = async (text: RegExp) => {
+    const target = [...host.querySelectorAll<HTMLElement>('button, [role="button"]')].find(
+      (element) =>
+        text.test(element.getAttribute("aria-label") ?? "") || text.test(element.textContent ?? ""),
+    );
+    expect(target, String(text)).toBeDefined();
+    await act(async () => target!.click());
+  };
+  return { host, render, press, unmount: () => act(() => root.unmount()) };
+};
+const spansWith = (host: HTMLElement, className: string) =>
+  [...host.querySelectorAll<HTMLElement>("span")]
+    .filter((span) => span.dataset.class?.includes(className))
+    .map((span) => span.textContent);
+
+// why: the progress a series card shows must survive the shell dropping an answered member, and
+// a series with one member left must stay a series (fix-r1 S4).
+// # catches: recounting from the cards on the shelf ("0 of 2" after the update), or ungrouping at
+// one open member.
+it("keeps the series count when the shell drops an answered member", async () => {
+  submit.mockReset().mockResolvedValue({ _tag: "Success" });
+  const open = (id: string, number: string, position: number, answered: number, rows: string[]) =>
+    seriesFixture(id, number, `Pick ${number}`, progress(answered, 3, position, rows));
+  const first = open("s1", "Q-01", 1, 0, []);
+  const second = open("s2", "Q-02", 2, 0, []);
+  const third = open("s3", "Q-03", 3, 0, []);
+  const view = mountShelf([first, second, third]);
+  try {
+    expect(view.host.textContent).toContain("0 of 3 answered");
+    await view.press(/Pick Q-01/);
+    await act(async () => view.host.querySelector<HTMLButtonElement>("#submit")!.click());
+    expect(view.host.textContent).toContain("1 of 3 answered");
+    // The server's shell update: Q-01 is gone and the survivors carry the new counts.
+    view.render([
+      open("s2", "Q-02", 2, 1, ["Q-01"]),
+      open("s3", "Q-03", 3, 1, ["Q-01"]),
+    ]);
+    expect(view.host.textContent).toContain("1 of 3 answered");
+    expect(view.host.textContent).not.toContain("0 of 2");
+    expect(spansWith(view.host, "text-foreground-muted")).toContain("Done Q-01");
+    expect(view.host.textContent?.match(/Done Q-01/g)).toHaveLength(1);
+    // Another device answers Q-02: one member left, and it stays grouped under its series title.
+    view.render([open("s3", "Q-03", 3, 2, ["Q-01", "Q-02"])]);
+    expect(view.host.textContent).toContain("2 of 3 answered");
+    expect(view.host.textContent).toContain("Release checks");
+  } finally {
+    view.unmount();
+    submit.mockReset();
+  }
+});
+
+// why: v3.1 opens the series expanded, with answered members as greyed rows, and Q-nn as a pill
+// (fidelity 1.1-1.3, 1.7). catches: collapsed default, dropped answered rows, plain-text numbers,
+// a foreground-coloured bar.
+it("opens a series expanded with answered rows, number pills and the accent bar", async () => {
+  const view = mountShelf([
+    seriesFixture("s9", "Q-09", "Question numbers", progress(3, 5, 4, ["Q-06", "Q-07", "Q-08"])),
+    seriesFixture("s10", "Q-10", "Three measures", progress(3, 5, 5, ["Q-06", "Q-07", "Q-08"])),
+  ]);
+  try {
+    expect(view.host.textContent).toContain("3 of 5 answered");
+    expect(spansWith(view.host, "text-foreground-muted")).toEqual(
+      expect.arrayContaining(["Q-06", "Done Q-06", "Q-07", "Q-08", "✓"]),
+    );
+    expect(spansWith(view.host, "text-update-foreground")).toEqual(["Q-09", "Q-10"]);
+    expect(view.host.querySelector('[data-class*="bg-update-foreground"]')).not.toBeNull();
+    await view.press(/Release checks/);
+    expect(view.host.textContent).not.toContain("Question numbers");
+    await view.press(/Release checks/);
+    expect(view.host.textContent).toContain("Question numbers");
+  } finally {
+    view.unmount();
+  }
+});
+
+// why: a numbered question that is not in a series shows its number as the pill too (fidelity 1.3).
+it("shows a single numbered question with the number pill, not in its text", () => {
+  const view = mountShelf([
+    { ...entry, question: { ...entry.question, questionNumber: "Q-04" } },
+  ]);
+  try {
+    expect(spansWith(view.host, "text-update-foreground")).toEqual(["Q-04"]);
+    expect(view.host.textContent).not.toContain("Q-04 ·");
+  } finally {
+    view.unmount();
+  }
+});
+
+// why: the agent may join a series by id and leave the title to its siblings (fix-r1 S5).
+// catches: falling back to the raw series id when the first listed member has no title.
+it("titles a series by a sibling when the first listed member has none", () => {
+  const untitled = seriesFixture("u1", "Q-01", "Untitled joiner", {
+    ...progress(0, 2, 1),
+    series: { id: "release" },
+  });
+  const titled = seriesFixture("u2", "Q-02", "Titled sibling", progress(0, 2, 2));
+  const view = mountShelf([untitled, titled]);
+  try {
+    expect(view.host.textContent).toContain("▾ Release checks");
+    expect(view.host.textContent).not.toContain("▾ release");
+  } finally {
+    view.unmount();
+  }
+});
+
+// why: after Submit the sheet keeps the answered question and offers Done and Next in the filled
+// tone, with the series label using the series position (fidelity 2.1-2.3, fix-r1 S4 label).
+// catches: replacing the sheet by a short panel, an unfilled Next, a label shifted by answering
+// order.
+it("keeps the answered question in the sheet after Submit with Done and a filled Next", async () => {
+  submit.mockReset().mockResolvedValue({ _tag: "Success" });
+  const view = mountShelf([
+    seriesFixture("a1", "Q-04", "Pick the platform", progress(1, 3, 3, ["Q-01"])),
+    seriesFixture("a2", "Q-05", "Pick the channel", progress(1, 3, 2, ["Q-01"])),
+  ]);
+  try {
+    await view.press(/Pick the platform/);
+    expect(view.host.textContent).toContain("Release checks · question 3 of 3");
+    expect(spansWith(view.host, "text-update-foreground")).toContain("Q-04");
+    await act(async () => view.host.querySelector<HTMLButtonElement>("#submit")!.click());
+    const text = view.host.textContent ?? "";
+    expect(text).toContain("Pick the platform");
+    expect(text).toContain("Release checks · question 3 of 3");
+    expect(text).toContain("✓ Answer sent · 1 left in this series");
+    const locked = [...view.host.querySelectorAll<HTMLElement>("[aria-disabled]")].filter((node) =>
+      /^[●○] /.test(node.textContent ?? ""),
+    );
+    expect(locked.map((node) => node.textContent)).toEqual(["● Android", "○ Web"]);
+    const done = [...view.host.querySelectorAll<HTMLElement>("button[data-tone]")].find(
+      (node) => node.textContent === "Done",
+    );
+    const next = [...view.host.querySelectorAll<HTMLElement>("button[data-tone]")].find((node) =>
+      node.textContent?.startsWith("Next:"),
+    );
+    expect(done?.dataset.tone).toBe("secondary");
+    expect(next?.dataset.tone).toBe("primary");
+    expect(next?.textContent).toBe("Next: Q-05 →");
+    expect(next?.parentElement?.parentElement).toBe(done?.parentElement?.parentElement);
+  } finally {
+    view.unmount();
+    submit.mockReset();
+  }
+});
+
+// why: the sheet title is the pill and the question's title, the "Replaces" line shows after a
+// swap, and the note sits below the options and above the buttons (fidelity 5.3-5.5).
+// catches: a thread-title heading, a missing replaces line, the note above the question.
+it("titles the sheet with the pill, lists what it replaces and puts the note under the options", async () => {
+  const replacement = {
+    ...entry,
+    question: {
+      ...entry.question,
+      requestId: RuntimeRequestId.make("r11"),
+      questionNumber: "Q-11",
+      questions: [{ id: "platform", header: "One dialect", question: "One dialect", options: [] }],
+      replaces: [
+      {
+        requestId: RuntimeRequestId.make("r10"),
+        questions: [{ id: "platform", header: "Three measures", question: "Q", options: [] }],
+        kind: "async" as const,
+        createdAt: DateTime.makeUnsafe(0),
+        questionNumber: "Q-10",
+        supersededBy: RuntimeRequestId.make("r11"),
+      },
+    ],
+    },
+  };
+  const view = mountShelf([replacement]);
+  try {
+    await view.press(/One dialect/);
+    const sheetTexts = spansWith(view.host, "font-bold");
+    expect(sheetTexts).toEqual(expect.arrayContaining(["Q-11", "One dialect"]));
+    expect(view.host.textContent).toContain("Replaces");
+    expect(spansWith(view.host, "line-through")).toContain("Three measures");
+    const order = [...view.host.querySelectorAll<HTMLElement>("[data-options], input, #submit")];
+    expect(order.map((node) => node.tagName + (node.id || ""))).toEqual([
+      "DIV",
+      "INPUT",
+      "BUTTONsubmit",
+    ]);
+  } finally {
+    view.unmount();
+  }
+});
+
+// why: the shelf shows the replaced question and its late answer inside the replacement's card, the
+// late answer in the warning colour (fidelity 3.3).
+// catches: dropping the late-answer line on mobile, the wrong colour, or reopening an answered one.
+it("shows a late answer under the replacement and does not reopen it", async () => {
+  const lateCard = {
+    requestId: RuntimeRequestId.make("old"),
+    questions: [{ id: "platform", header: "Three measures", question: "Q", options: [] }],
+    kind: "async" as const,
+    createdAt: DateTime.makeUnsafe(0),
+    questionNumber: "Q-10",
+    supersededBy: RuntimeRequestId.make("new"),
+    lateAnswer: "Keep two measures",
+  };
+  const view = mountShelf([
+    {
+      ...entry,
+      question: {
+        ...entry.question,
+        requestId: RuntimeRequestId.make("new"),
+        questionNumber: "Q-11",
+        replaces: [lateCard],
+      },
+    },
+  ]);
+  try {
+    expect(
+      spansWith(view.host, "text-warning-foreground").filter((text) => text?.startsWith("↩")),
+    ).toEqual(["↩ Late answer to Q-10 sent to agent: Keep two measures"]);
+    expect(spansWith(view.host, "line-through")).toEqual(["Three measures"]);
+    await view.press(/Answer replaced question Q-10/);
+    expect(view.host.querySelector("#submit")).toBeNull();
+  } finally {
+    view.unmount();
   }
 });
 
