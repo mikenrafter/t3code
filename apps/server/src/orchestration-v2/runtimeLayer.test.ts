@@ -15805,6 +15805,51 @@ it.effect("gives an open titleless series member the title its answered sibling 
   }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
 );
 
+// why: a replacement can join by id alone, even when the question it replaces supplied the title.
+// # catches: looking up the series title only among non-superseded questions.
+it.effect("keeps the series title after its only titled member is superseded", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-superseded-title");
+    yield* createInboxPilotThread(threadId);
+    const askingRun = yield* startInboxPilotRun(threadId);
+    const original = yield* askPilotQuestion(threadId, {
+      header: "Signing",
+      series: { id: "release", title: "Release checks", position: 1 },
+    });
+    const sibling = yield* askPilotQuestion(threadId, {
+      header: "Distribution",
+      series: { id: "release", position: 2 },
+    });
+    const replacement = yield* askPilotQuestion(threadId, {
+      header: "Key rotation",
+      series: { id: "release", position: 1 },
+      supersedes: [original.requestId],
+    });
+    const cards = (yield* orchestrator.getThreadShell(threadId))?.pendingQuestions ?? [];
+    assert.sameDeepMembers(
+      cards.map(({ requestId, questionNumber, series }) => [requestId, questionNumber, series]),
+      [
+        [sibling.requestId, "Q-02", { id: "release", title: "Release checks", position: 2 }],
+        [replacement.requestId, "Q-03", { id: "release", title: "Release checks", position: 1 }],
+      ],
+    );
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-superseded-title:respond"),
+      threadId,
+      requestId: sibling.requestId,
+      answers: { platform: "Android" },
+    });
+    yield* endInboxPilotRun(askingRun, "series-superseded-title");
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    assert.include(
+      messages.find(({ id }) => id === `async-answer:${sibling.requestId}`)?.text,
+      '· series "Release checks" 2/2]',
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
 // why: a late answer with no option chosen must still mark its row answered on mobile (fix-r2 nit 6).
 // # catches: chosenLabels returning "" so `lateAnswer` is dropped and the resolved row stays tappable.
 it.effect("reports a late answer that chose no option instead of leaving the row open", () =>
