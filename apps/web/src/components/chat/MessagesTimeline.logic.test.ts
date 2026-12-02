@@ -712,6 +712,33 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  // why: a late answer arriving while the replacement card is on screen must reach the card
+  // (fidelity 4.1). catches: the event-row comparison ignoring `replaces`, so the old row is reused.
+  it("replaces an event row whose superseded questions gained a late answer", () => {
+    const projectedItem = { item: { type: "user_input_request" } } as never;
+    const row = (replaces: ReadonlyArray<Record<string, string>>) =>
+      ({
+        id: "replacement-entry",
+        kind: "event",
+        createdAt: "2026-01-01T00:00:10Z",
+        projectedItem,
+        replaces,
+      }) as never as MessagesTimelineRow;
+    const waiting = row([{ requestId: "old", header: "Three measures", questionNumber: "Q-10" }]);
+    const first = computeStableMessagesTimelineRows([waiting], { result: [], byId: new Map() });
+    const sameAgain = row([{ requestId: "old", header: "Three measures", questionNumber: "Q-10" }]);
+    expect(computeStableMessagesTimelineRows([sameAgain], first).result[0]).toBe(waiting);
+    const late = row([
+      {
+        requestId: "old",
+        header: "Three measures",
+        questionNumber: "Q-10",
+        lateAnswer: "Keep two measures",
+      },
+    ]);
+    expect(computeStableMessagesTimelineRows([late], first).result[0]).toBe(late);
+  });
+
   it("shows each compaction trigger as one live status, then a reasoned token divider", () => {
     const fixture = makeStreamingTimelineFixture();
     const [history0, history1, history2, liveUser, , liveAssistant] = fixture.visibleTurnItems;

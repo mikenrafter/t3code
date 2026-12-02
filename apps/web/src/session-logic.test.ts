@@ -1318,6 +1318,48 @@ describe("native provider presentation in the v2 timeline", () => {
       .toEqual(expectedMessageIds);
   });
 
+  // why: a numbered answer queued behind an active run is a pending message the timeline skips; the
+  // question row must stay visible as the compact answer until that run starts (fix-r1 S6).
+  // catches: hiding the answered question because a pending queued message exists for it.
+  it("keeps a numbered answered question visible while its answer waits in the queue", () => {
+    const requestId = RuntimeRequestId.make("queued-question");
+    const text = "[Answer · Q-03 · Scope · id scope]\nChosen: Wide";
+    const question: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("queued-question"),
+      type: "user_input_request",
+      requestId,
+      questionNumber: "Q-03",
+      questions: [],
+      questionAnswer: { requestId, answers: { scope: "wide" }, attachmentsByQuestionId: {} },
+    };
+    const answer = (status: "pending" | "completed"): OrchestrationV2TurnItem => ({
+      ...base,
+      id: TurnItemId.make("queued-answer"),
+      runId: RunId.make("answer-run"),
+      type: "user_message",
+      messageId: MessageId.make(`async-answer:${requestId}`),
+      inputIntent: status === "pending" ? "queued_turn" : "turn_start",
+      status,
+      text,
+      createdBy: "user",
+      creationSource: "server",
+      attachments: [],
+    });
+    const entriesWith = (status: "pending" | "completed") =>
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [visible(question), visible(answer(status))],
+        optimisticMessages: [],
+      });
+
+    const waiting = entriesWith("pending");
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({ kind: "work", entry: { questionAnswerMessage: text } });
+    const started = entriesWith("completed");
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({ kind: "message", message: { text } });
+  });
+
   it("excludes checkpoint-only work from the timeline", () => {
     const message: OrchestrationV2TurnItem = {
       ...base,

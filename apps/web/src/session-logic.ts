@@ -619,7 +619,9 @@ function deriveQuestionSeries(
     if (item.type === "user_input_request") questions.set(item.requestId, item);
     else if (item.type === "user_message" && item.messageId.startsWith("async-answer:")) {
       answerMessages.set(item.messageId, item.text);
-      answerMessageRunIds.set(item.messageId, item.runId);
+      // A queued answer is not shown until its run starts, so it cannot stand in for the question.
+      if (!(item.inputIntent === "queued_turn" && item.status === "pending"))
+        answerMessageRunIds.set(item.messageId, item.runId);
     }
   }
   for (const item of questions.values()) {

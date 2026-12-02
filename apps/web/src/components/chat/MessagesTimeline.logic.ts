@@ -2792,6 +2792,22 @@ export function computeStableMessagesTimelineRows(
   return anyChanged ? { byId: next, result } : previous;
 }
 
+/** The superseded questions a replacement card shows, compared by what the card renders. */
+function replacedQuestionsEqual(
+  a: ReadonlyArray<ReplacedQuestionSummary> | undefined,
+  b: ReadonlyArray<ReplacedQuestionSummary> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  return a.every(
+    (replaced, index) =>
+      replaced.requestId === b[index]!.requestId &&
+      replaced.header === b[index]!.header &&
+      replaced.questionNumber === b[index]!.questionNumber &&
+      replaced.lateAnswer === b[index]!.lateAnswer,
+  );
+}
+
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
   if (a.kind !== b.kind || a.id !== b.id || a.continuesWorkLog !== b.continuesWorkLog) return false;
 
@@ -2890,7 +2906,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.projectedItem === (b as typeof a).projectedItem &&
         a.resourceSummary === (b as typeof a).resourceSummary &&
-        Equal.equals(a.subagents, (b as typeof a).subagents)
+        Equal.equals(a.subagents, (b as typeof a).subagents) &&
+        replacedQuestionsEqual(a.replaces, (b as typeof a).replaces)
       );
 
     case "work": {
