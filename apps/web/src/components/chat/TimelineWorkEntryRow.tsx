@@ -24,6 +24,7 @@ import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSumm
 import { turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { parseAnswerMessage } from "@t3tools/shared/questionAnswerMessage";
 import { CompactAnswerRow } from "./CompactAnswerRow";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -237,7 +238,10 @@ type WorkEntryRowProps = {
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
   const item = props.workEntry.projectedItem?.item;
-  if (props.workEntry.questionAnswerMessage !== undefined) {
+  if (
+    props.workEntry.questionAnswerMessage !== undefined &&
+    parseAnswerMessage(props.workEntry.questionAnswerMessage) !== null
+  ) {
     return <CompactAnswerRow text={props.workEntry.questionAnswerMessage} />;
   }
   const childThreadId =

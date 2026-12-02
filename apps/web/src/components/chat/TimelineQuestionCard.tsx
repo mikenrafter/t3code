@@ -4,6 +4,7 @@ import { use, useState } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { QuestionInboxLabel } from "./QuestionInboxLabel";
+import { QuestionNumberPill } from "./QuestionNumberPill";
 import { SecretRequestCard } from "./SecretRequestCard";
 import type { InboxQuestion } from "./questionInbox";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
@@ -47,38 +48,40 @@ export function TimelineQuestionCard({
   if (item.type !== "user_input_request") return null;
   return (
     <div className="py-2.5">
-      <button
-        type="button"
-        className={QUESTION_CARD_CLASS}
-        data-question-card
-        disabled={onOpenQuestion === undefined}
-        onClick={() => onOpenQuestion?.(item.requestId)}
-      >
-        <QuestionInboxLabel question={question} number={item.questionNumber} />
-      </button>
-      {row.replaces?.map((replaced) => (
-        <div
-          key={replaced.requestId}
-          className="ms-3.5 mt-1.5 space-y-0.5 text-xs text-muted-foreground"
-          data-replaced-question
+      <div className="rounded-xl border border-border/60 bg-card">
+        <button
+          type="button"
+          className="flex w-full cursor-pointer rounded-xl px-3.5 py-3 text-left hover:bg-accent/35 focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+          data-question-card
+          disabled={onOpenQuestion === undefined}
+          onClick={() => onOpenQuestion?.(item.requestId)}
         >
-          <div>
-            <T>replaces</T>{" "}
-            {replaced.questionNumber === undefined ? null : (
-              <span className="font-medium">{replaced.questionNumber}</span>
-            )}{" "}
-            <s>{replaced.header}</s>
-          </div>
-          {replaced.lateAnswer === undefined ? null : (
-            <div className="text-foreground/80">
-              {gt("↩ Late answer to {number} sent to agent: {answer}", {
-                number: replaced.questionNumber ?? replaced.header,
-                answer: replaced.lateAnswer,
-              })}
+          <QuestionInboxLabel question={question} number={item.questionNumber} />
+        </button>
+        {row.replaces?.map((replaced) => (
+          <div
+            key={replaced.requestId}
+            className="space-y-0.5 pb-2.5 ps-[3.25rem] pe-3.5 text-xs text-muted-foreground"
+            data-replaced-question
+          >
+            <div className="flex flex-wrap items-center gap-1">
+              <T>replaces</T>{" "}
+              {replaced.questionNumber === undefined ? null : (
+                <QuestionNumberPill number={replaced.questionNumber} muted />
+              )}{" "}
+              <s>{replaced.header}</s>
             </div>
-          )}
-        </div>
-      ))}
+            {replaced.lateAnswer === undefined ? null : (
+              <div className="text-warning-foreground" data-late-answer>
+                {gt("↩ Late answer to {number} sent to agent: {answer}", {
+                  number: replaced.questionNumber ?? replaced.header,
+                  answer: replaced.lateAnswer,
+                })}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

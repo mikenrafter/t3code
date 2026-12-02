@@ -2,7 +2,25 @@ import { T } from "gt-react";
 import { LockIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { QuestionNumberPill } from "./QuestionNumberPill";
 import type { InboxQuestion } from "./questionInbox";
+
+const urgencyClass = (urgency: InboxQuestion["urgency"]) =>
+  urgency === "blocking"
+    ? "text-destructive-foreground"
+    : urgency === "waiting"
+      ? "text-warning-foreground"
+      : "text-success-foreground";
+
+function UrgencyWord({ urgency }: { readonly urgency: InboxQuestion["urgency"] }) {
+  return urgency === "blocking" ? (
+    <T>Blocking</T>
+  ) : urgency === "waiting" ? (
+    <T>Waiting</T>
+  ) : (
+    <T>Default</T>
+  );
+}
 
 export function QuestionInboxLabel({
   question,
@@ -11,6 +29,18 @@ export function QuestionInboxLabel({
   readonly question: InboxQuestion;
   readonly number?: string | undefined;
 }) {
+  if (number !== undefined) {
+    // A numbered question reads as one line: its pill, its text, and the urgency at the end.
+    return (
+      <span className="flex min-w-0 flex-1 items-start gap-2">
+        <QuestionNumberPill number={number} className="mt-0.5" />
+        <span className="min-w-0 flex-1 wrap-anywhere text-sm leading-snug">{question.label}</span>
+        <span className={cn("shrink-0 text-xs font-bold", urgencyClass(question.urgency))}>
+          <UrgencyWord urgency={question.urgency} />
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 flex-col items-start gap-1">
       <span className="flex flex-wrap items-center gap-1.5 text-2xs">
@@ -20,11 +50,6 @@ export function QuestionInboxLabel({
             <T>Password request</T>
           </span>
         ) : null}
-        {number === undefined ? null : (
-          <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-            {number}
-          </span>
-        )}
         <span
           className={cn(
             "rounded px-1.5 py-0.5 font-medium",
@@ -33,13 +58,7 @@ export function QuestionInboxLabel({
             question.urgency === "default" && "bg-success/10 text-success-foreground",
           )}
         >
-          {question.urgency === "blocking" ? (
-            <T>Blocking</T>
-          ) : question.urgency === "waiting" ? (
-            <T>Waiting</T>
-          ) : (
-            <T>Default</T>
-          )}
+          <UrgencyWord urgency={question.urgency} />
         </span>
       </span>
       <span className="min-w-0 wrap-anywhere text-sm leading-snug">{question.label}</span>

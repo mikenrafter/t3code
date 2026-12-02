@@ -414,6 +414,148 @@ it("nests the superseded question and hides its late answer once the replacement
   expect(expanded.element().textContent).toBe(delivered);
 });
 
+// why: v3.1 draws the number as a pill, the urgency on the question's own line, the replaced
+// question and its late answer inside the replacement's card in the warning colour, and answered
+// rows as green boxes whose text wraps and whose expansion stays inside the box (fidelity 1.3,
+// 4.2-4.5, 4.10). catches: plain-text numbers, truncated labels, lines placed outside the card.
+it("draws numbered questions and answers as the series design does", async () => {
+  setup();
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const oldRequest = RuntimeRequestId.make("ask-async:old");
+  const newRequest = RuntimeRequestId.make("ask-async:new");
+  const field = (id: string, header: string, question: string) => ({
+    id,
+    header,
+    question,
+    options: [{ label: "Keep two measures", description: "Two", value: "two" }],
+  });
+  const oldField = field("qs-x", "Three measures", "How many measures?");
+  const newField = field("qs-y", "One dialect", "Which dialect, rotated by what scale?");
+  const item = (type: string, fields: Record<string, unknown>) =>
+    v2Item(type, { updatedAt: at, ...fields });
+  const answerText =
+    '[Answer · Q-06 · What a series is · id qs-a · series "Question series" 1/5]\n' +
+    "Chosen: Series id across several calls so a long answer wraps onto a second line at narrow widths (value: x)";
+  const props = baseProps();
+  await using screen = await renderElement(
+    <div style={{ width: "380px" }}>
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={`${ENVIRONMENT_ID}:thread-1`}
+        onOpenQuestion={() => {}}
+        inboxQuestions={[
+          {
+            target: {
+              type: "question",
+              requestId: newRequest,
+              turnItemId: TurnItemId.make("new-item"),
+            },
+            label: newField.question,
+            urgency: "waiting",
+            createdAt: at,
+          },
+        ]}
+        timelineEntries={deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: [
+            item("user_input_request", {
+              id: "old-item",
+              requestId: oldRequest,
+              questionNumber: "Q-10",
+              supersededBy: newRequest,
+              status: "cancelled",
+              questions: [oldField],
+              responseMode: "message",
+              questionAnswer: {
+                requestId: oldRequest,
+                answers: { "qs-x": "two" },
+                attachmentsByQuestionId: {},
+                questionTextById: {},
+              },
+            }),
+            item("user_input_request", {
+              id: "new-item",
+              requestId: newRequest,
+              questionNumber: "Q-11",
+              supersedes: [oldRequest],
+              status: "waiting",
+              questions: [newField],
+              responseMode: "message",
+            }),
+            item("user_message", {
+              id: "late",
+              runId: RunId.make("late-run"),
+              messageId: MessageId.make(`async-answer:${oldRequest}`),
+              inputIntent: "queued_turn",
+              text: "[Answer · Q-10 · Three measures · id qs-x · superseded by Q-11]\nChosen: Keep two measures (value: two)",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "server",
+            }),
+            item("user_message", {
+              id: "answered",
+              runId: RunId.make("answer-run"),
+              messageId: MessageId.make("async-answer:ask-async:a"),
+              inputIntent: "queued_turn",
+              text: answerText,
+              attachments: [],
+              createdBy: "user",
+              creationSource: "server",
+            }),
+          ],
+          optimisticMessages: [],
+        })}
+      />
+    </div>,
+  );
+
+  const card = document.querySelector<HTMLElement>("[data-question-card]")!;
+  const box = card.parentElement!;
+  const pill = card.querySelector<HTMLElement>("[data-question-number]")!;
+  const pillStyle = getComputedStyle(pill);
+  expect(pill.textContent).toBe("Q-11");
+  expect(pillStyle.fontFamily).toMatch(/mono/i);
+  expect([pillStyle.fontWeight, pillStyle.fontSize, pillStyle.borderTopLeftRadius]).toEqual([
+    "700",
+    "12px",
+    "6px",
+  ]);
+  expect([pillStyle.paddingTop, pillStyle.paddingLeft]).toEqual(["2px", "5px"]);
+  const urgency = [...card.querySelectorAll<HTMLElement>("span")].find(
+    (element) => element.textContent === "Waiting",
+  )!;
+  expect(
+    Math.abs(urgency.getBoundingClientRect().top - pill.getBoundingClientRect().top),
+  ).toBeLessThan(8);
+
+  const replaced = box.querySelector<HTMLElement>("[data-replaced-question]")!;
+  expect(replaced.textContent).toMatch(/replaces\s*Q-10\s*Three measures/);
+  expect(replaced.querySelector("[data-question-number]")?.textContent).toBe("Q-10");
+  const late = box.querySelector<HTMLElement>("[data-late-answer]")!;
+  expect(late.textContent).toBe("↩ Late answer to Q-10 sent to agent: Keep two measures");
+  const probe = document.createElement("span");
+  probe.className = "text-warning-foreground";
+  document.body.append(probe);
+  expect(getComputedStyle(late).color).toBe(getComputedStyle(probe).color);
+  expect(getComputedStyle(late).color).not.toBe(
+    getComputedStyle(replaced.firstElementChild!).color,
+  );
+  probe.remove();
+
+  const row = document.querySelector<HTMLElement>("[data-compact-answer]")!;
+  const rowBox = row.firstElementChild as HTMLElement;
+  const label = [...row.querySelectorAll<HTMLElement>("span")].find((element) =>
+    element.textContent?.startsWith("What a series is"),
+  )!;
+  expect(getComputedStyle(label).textOverflow).not.toBe("ellipsis");
+  expect(label.getBoundingClientRect().height).toBeGreaterThan(24);
+  expect(rowBox.textContent).toContain("Q-06");
+  expect(row.querySelector("[data-question-number]")?.textContent).toBe("Q-06");
+  await click(row.querySelector("button")!);
+  const body = row.querySelector("pre")!;
+  expect(rowBox.contains(body)).toBe(true);
+  expect(body.textContent).toBe(answerText);
+});
+
 describe("pending question navigation", () => {
   // why: an older request outside the loaded history must retain its identity through paging and virtualization.
   // catches: jumps to the visible sibling, opens a form on landing, or clears the target while loading.
@@ -502,7 +644,9 @@ describe("pending question navigation", () => {
     expect(screen.container.querySelector("input[type=password]")).toBeNull();
 
     await userEvent.click(page.getByRole("button", { name: /1 pending question outside view/ }));
-    await userEvent.click(page.getByRole("button", { name: /Authorize the follow-up migration Below/ }));
+    await userEvent.click(
+      page.getByRole("button", { name: /Authorize the follow-up migration Below/ }),
+    );
     await vi.waitFor(() => expectLanded("newer-password"));
     expect(screen.container.querySelector("input[type=password]")).toBeNull();
 
@@ -984,6 +1128,22 @@ describe("MessagesTimeline work rows", () => {
     expect(output).toBeDefined();
     expect(output!.closest('[role="button"]')).toBeNull();
     expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).toContain(output);
+  });
+  // why: an answered question whose stored text is not a numbered answer message must stay a log
+  // row, not render nothing (fix-r1 nit). catches: no parse guard before the compact row.
+  it("falls back to the log row when a question answer text is not a numbered answer", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      work("unparsed-answer", {
+        label: "Answered a question",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "ANSWER_FALLBACK_MARKER",
+        questionAnswerMessage: "Which color?\nBlue",
+      }),
+    ]);
+    expect(screen.text()).toContain("ANSWER_FALLBACK_MARKER");
+    expect(document.querySelector("[data-compact-answer]")).toBeNull();
   });
   it("opens a web search result in the thread's Browser when links open in T3 Code", async () => {
     setup();

@@ -29,7 +29,12 @@ export function parseAnswerMessage(text: string): ParsedAnswerMessage | null {
   };
 }
 
-/** `Q-07 · Header → Chosen answer`, as the compact row reads. */
+/** `Header → Chosen answer`: the compact row's text after its number pill. */
+export function compactAnswerBody(parsed: ParsedAnswerMessage): string {
+  return `${parsed.header} → ${parsed.chosen}`;
+}
+
+/** `Q-07 · Header → Chosen answer`, as the compact row reads as one string. */
 export function compactAnswerLabel(parsed: ParsedAnswerMessage): string {
-  return `${parsed.questionNumber} · ${parsed.header} → ${parsed.chosen}`;
+  return `${parsed.questionNumber} · ${compactAnswerBody(parsed)}`;
 }
