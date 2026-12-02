@@ -16,7 +16,7 @@ export function QuestionNumberPill(props: {
     <View
       className={cn(
         "self-center rounded-md px-[5px] py-0.5",
-        props.muted ? "bg-subtle-strong" : "bg-update",
+        props.muted ? "bg-grouped-card" : "bg-update",
         props.className,
       )}
     >

@@ -5,8 +5,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 
-export function QuestionUrgencyBadge({ question }: {
+export function QuestionUrgencyBadge({ question, iconOnly = false }: {
   readonly question: Pick<OrchestrationV2PendingQuestion, "kind" | "urgency">;
+  /** The icon alone, for rows under a header that already says the word. */
+  readonly iconOnly?: boolean;
 }) {
   const gt = useGT();
   const urgency =
@@ -36,9 +38,14 @@ export function QuestionUrgencyBadge({ question }: {
     } as const
   )[urgency];
   return (
-    <View className="flex-row items-center gap-1">
+    <View
+      className="flex-row items-center gap-1"
+      {...(iconOnly ? { accessible: true, accessibilityLabel: badge.label } : {})}
+    >
       <SymbolView name={badge.icon} size={13} tintColorClassName={badge.tint} type="monochrome" />
-      <Text className={cn("text-xs font-t3-bold", badge.tone)}>{badge.label}</Text>
+      {iconOnly ? null : (
+        <Text className={cn("text-xs font-t3-bold", badge.tone)}>{badge.label}</Text>
+      )}
     </View>
   );
 }

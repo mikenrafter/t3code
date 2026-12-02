@@ -133,6 +133,8 @@ export function AnswerSheet(props: {
   readonly isOpenRequest: boolean;
   readonly onClose: () => void;
   readonly onAnswered: () => void;
+  /** The question was dismissed without an answer. */
+  readonly onDismissed: () => void;
   readonly onStale: () => void;
   readonly onOpenThread: () => void;
   /** The note being typed. The shelf owns it so a replacement question keeps the draft. */
@@ -170,7 +172,8 @@ export function AnswerSheet(props: {
       multiSelect: field.multiSelect ?? false,
     })),
     responseCapability: question.kind === "blocking" ? ("live" as const) : ("message" as const),
-    dismissible: question.kind === "async",
+    // A superseded question is cancelled on the server, which refuses a dismiss.
+    dismissible: question.kind === "async" && question.supersededBy === undefined,
   };
   const actions = useThreadRequests(thread, null, pendingQuestion);
   const visibleTurnItems = useThreadVisibleTurnItems({
@@ -212,9 +215,8 @@ export function AnswerSheet(props: {
   const dismiss = async () => {
     const outcome = responseOutcome(question.requestId, await actions.onDismissUserInput());
     if (outcome === "answered") {
-      props.onAnswered();
-      // A dismissed series member leaves no answered view to show, so the sheet closes.
-      props.onClose();
+      // A dismissed question leaves no answered view to show, so the sheet closes.
+      props.onDismissed();
     } else if (outcome === "already-answered") {
       await refreshQuestions(question.environmentId);
       setStatus(outcome);
@@ -280,7 +282,7 @@ export function AnswerSheet(props: {
             {!resolved && props.banner ? (
               <Text
                 accessibilityLiveRegion="polite"
-                className="rounded-xl bg-warning-surface px-3 py-2 font-sans text-xs text-warning-foreground"
+                className="rounded-xl border border-warning-border bg-warning px-3 py-2 font-sans text-xs text-warning-foreground"
               >
                 {props.banner}
               </Text>
@@ -336,6 +338,7 @@ export function AnswerSheet(props: {
                 onChangeCustomAnswer={actions.onChangeUserInputCustomAnswer}
                 onSubmit={submit}
                 onDismiss={dismiss}
+                omitFirstHeader={question.questionNumber !== undefined}
                 beforeActions={
                   question.kind === "async" ? (
                     <AppTextInput
@@ -371,11 +374,12 @@ export function AnswerSheet(props: {
                   })}
                 </Text>
                 <View className="flex-row gap-2">
-                  <View className="flex-1">
+                  {/* The border bounds Done on the dark theme, where its fill equals the sheet. */}
+                  <View className="flex-1 rounded-full border border-foreground-muted/40">
                     <Button label={gt("Done")} tone="secondary" fullWidth onPress={props.onClose} />
                   </View>
                   {props.afterAnswer.next ? (
-                    <View className="flex-1">
+                    <View className="flex-1 rounded-full border border-transparent">
                       <Button
                         label={gt("Next: {number} →", {
                           number:
@@ -413,26 +417,34 @@ function SentAnswer(props: {
   const chosen = new Set<string>(
     typeof given === "string" ? [given] : Array.isArray(given) ? (given as ReadonlyArray<string>) : [],
   );
+  const optionValues = new Set(field.options.map((option) => option.value ?? option.label.trim()));
+  // A free-text or custom "Other" answer matches no option and gets a selected row of its own.
+  const custom = [...chosen].filter((value) => value.trim() !== "" && !optionValues.has(value));
+  const rows = [
+    ...field.options.map((option) => ({
+      key: option.value ?? option.label,
+      label: option.label,
+      picked: chosen.has(option.value ?? option.label.trim()),
+    })),
+    ...custom.map((value) => ({ key: `custom:${value}`, label: value, picked: true })),
+  ];
   return (
     <View className="gap-1.5">
-      {field.options.map((option) => {
-        const picked = chosen.has(option.value ?? option.label.trim());
-        return (
-          <View
-            key={option.value ?? option.label}
-            accessibilityState={{ selected: picked, disabled: true }}
-            className={cn(
-              "rounded-xl border px-3 py-2",
-              picked ? "border-primary bg-primary/10" : "border-border opacity-45",
-            )}
-          >
-            <Text className="font-sans text-sm text-foreground">
-              {picked ? "● " : "○ "}
-              {option.label}
-            </Text>
-          </View>
-        );
-      })}
+      {rows.map((row) => (
+        <View
+          key={row.key}
+          accessibilityState={{ selected: row.picked, disabled: true }}
+          className={cn(
+            "rounded-xl border px-3 py-2",
+            row.picked ? "border-primary bg-primary/10" : "border-border opacity-45",
+          )}
+        >
+          <Text className="font-sans text-sm text-foreground">
+            {row.picked ? "● " : "○ "}
+            {row.label}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -455,6 +467,8 @@ export function QuestionInboxShelf(props: {
   const [banner, setBanner] = useState<string | null>(null);
   const [collapsedSeries, setCollapsedSeries] = useState<ReadonlySet<string>>(() => new Set());
   const [answeredKeys, setAnsweredKeys] = useState<ReadonlySet<string>>(() => new Set());
+  // Dismissed questions leave the shelf without counting as answered.
+  const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const acceptingKeys = useRef(new Set<string>());
   const { width } = useWindowDimensions();
   const [shelfWidth, setShelfWidth] = useState<number>();
@@ -467,8 +481,9 @@ export function QuestionInboxShelf(props: {
   const dismissQuestion = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
-  const entries = props.entries.filter((entry) => !answeredKeys.has(questionKey(entry)));
-  const items = groupInboxSeries(props.entries, (entry) => answeredKeys.has(questionKey(entry)));
+  const shelfEntries = props.entries.filter((entry) => !dismissedKeys.has(questionKey(entry)));
+  const entries = shelfEntries.filter((entry) => !answeredKeys.has(questionKey(entry)));
+  const items = groupInboxSeries(shelfEntries, (entry) => answeredKeys.has(questionKey(entry)));
   // A sheet opened for a superseded question (a late answer) may find it under a replacement. An
   // open question's sheet looks only at the top level, so a replacement that carries the question
   // in `replaces` takes the sheet over instead of leaving it on the old one.
@@ -513,6 +528,8 @@ export function QuestionInboxShelf(props: {
   };
   const hide = (entry: ShelfEntry) =>
     setAnsweredKeys((previous) => new Set([...previous, questionKey(entry)]));
+  const hideDismissed = (entry: ShelfEntry) =>
+    setDismissedKeys((previous) => new Set([...previous, questionKey(entry)]));
   const acceptDefault = useStableCallback(async (key: string) => {
     const entry = entries.find((candidate) => questionKey(candidate) === key);
     if (!entry || acceptingKeys.current.has(key) || selected) return;
@@ -729,16 +746,21 @@ export function QuestionInboxShelf(props: {
           key={questionKey(selected)}
           entry={currentEntry ?? selected}
           now={props.now}
-          isOpenRequest={currentEntry !== undefined}
+          // A late answer already sent, from this or another device, closes the sheet.
+          isOpenRequest={currentEntry !== undefined && currentEntry.question.lateAnswer === undefined}
           onClose={close}
           note={note}
           onNoteChange={setNote}
           banner={banner}
-          seriesLabel={seriesLabelFor(selected, items)}
+          seriesLabel={seriesLabelFor(currentEntry ?? selected, items)}
           afterAnswer={afterAnswer}
           onAnswered={() => {
             hide(selected);
             if (afterAnswer === null) close();
+          }}
+          onDismissed={() => {
+            hideDismissed(selected);
+            close();
           }}
           onStale={() => hide(selected)}
           onOpenThread={() => {
@@ -838,23 +860,26 @@ function SeriesCard(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: props.expanded }}
-        className="flex-row items-start gap-2 px-3 py-2.5"
+        className="gap-1 px-3 py-2.5"
         onPress={props.onToggle}
       >
-        <View className="min-w-0 flex-1 gap-1">
-          <Text numberOfLines={2} className="font-sans text-base font-medium text-foreground">
+        <View className="flex-row items-start gap-2">
+          <Text
+            numberOfLines={2}
+            className="min-w-0 flex-1 font-sans text-base font-medium text-foreground"
+          >
             {props.expanded ? "▾ " : "▸ "}
             {group.title}
           </Text>
-          <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
-            {gt("{answered} of {total} answered", {
-              answered: String(group.answered),
-              total: String(group.total),
-            })}{" "}
-            · {first.question.threadTitle} · {props.environmentLabel(first.thread)}
-          </Text>
+          <QuestionUrgencyBadge question={{ kind: "async", urgency: group.urgency }} />
         </View>
-        <QuestionUrgencyBadge question={{ kind: "async", urgency: group.urgency }} />
+        <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
+          {gt("{answered} of {total} answered", {
+            answered: String(group.answered),
+            total: String(group.total),
+          })}{" "}
+          · {first.question.threadTitle} · {props.environmentLabel(first.thread)}
+        </Text>
       </Pressable>
       {props.expanded ? (
         <View className="gap-1 px-3 pb-3">
@@ -882,23 +907,26 @@ function SeriesCard(props: {
             </View>
           ))}
           {group.open.map((member) => (
-            <View key={questionKey(member)} className="gap-0.5">
-              <Pressable
-                accessibilityRole="button"
-                className="flex-row items-center justify-between gap-2 py-1.5"
-                onPress={() => props.onOpen(member)}
-              >
-                <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-                  {member.question.questionNumber ? (
-                    <QuestionNumberPill number={member.question.questionNumber} />
-                  ) : null}
+            <View key={questionKey(member)} className="flex-row items-start gap-1.5 py-1.5">
+              {member.question.questionNumber ? (
+                <Pressable accessibilityRole="button" onPress={() => props.onOpen(member)}>
+                  <QuestionNumberPill number={member.question.questionNumber} />
+                </Pressable>
+              ) : null}
+              {/* The title column holds the replaced lines, so they sit under the title past the pill. */}
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Pressable
+                  accessibilityRole="button"
+                  className="flex-row items-center justify-between gap-2"
+                  onPress={() => props.onOpen(member)}
+                >
                   <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-sm text-foreground">
                     {member.question.questions[0]?.question}
                   </Text>
-                </View>
-                <QuestionUrgencyBadge question={member.question} />
-              </Pressable>
-              <ReplacedLines entry={member} onOpen={props.onOpenReplaced} />
+                  <QuestionUrgencyBadge question={member.question} iconOnly />
+                </Pressable>
+                <ReplacedLines entry={member} onOpen={props.onOpenReplaced} />
+              </View>
             </View>
           ))}
         </View>

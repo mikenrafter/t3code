@@ -70,7 +70,7 @@ vi.mock("@react-navigation/native", () => ({
 
 import { PendingUserInputCard } from "./PendingUserInputCard";
 
-function setup(questionMarkdown: string) {
+function setup(questionMarkdown: string, props: { omitFirstHeader?: boolean } = {}) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.navigate = [];
   harness.openedUrls = [];
@@ -110,10 +110,12 @@ function setup(questionMarkdown: string) {
         onChangeCustomAnswer={() => {}}
         onSubmit={async () => {}}
         onDismiss={async () => {}}
+        {...props}
       />,
     ),
   );
   return {
+    text: () => container.textContent ?? "",
     async pressLink(label: string) {
       const link = [...container.querySelectorAll("button")].find(
         (button) => button.textContent === label,
@@ -139,4 +141,14 @@ it("opens a workspace file link in a question in the thread's file viewer", asyn
       { environmentId: "env-1", threadId: "thread-1", path: ["docs", "probe.md"], line: "12" },
     ],
   ]);
+});
+
+// why: the answer sheet's title already reads `[Q-nn] header`, so the card inside it must not print
+// the same header again (fix-r2 fidelity 5). This is the real card, not the shelf test's stub.
+// catches: always rendering `question.header`, or dropping the question text with it.
+it("omits the first question's header on request and keeps the question", () => {
+  using shown = setup("Which platform?");
+  expect(shown.text()).toContain("Review");
+  using omitted = setup("Which platform?", { omitFirstHeader: true });
+  expect(omitted.text()).not.toContain("Review");
 });

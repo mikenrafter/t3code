@@ -70,6 +70,8 @@ export interface PendingUserInputCardProps {
   readonly onDismiss: () => Promise<unknown>;
   /** Shown below the options and above the buttons, such as a note field. */
   readonly beforeActions?: ReactNode;
+  /** Leaves out the first question's header, for a sheet whose title already shows it. */
+  readonly omitFirstHeader?: boolean;
 }
 
 function proseDirectionStyle(text: string, setDirection: TextDirection | undefined) {
@@ -288,16 +290,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
-        {props.pendingUserInput.questions.map((question) => {
+        {props.pendingUserInput.questions.map((question, index) => {
           const draft = props.drafts[question.id];
           return (
             <View key={question.id} className="gap-2 pt-1">
-              <Text
-                className="font-t3-bold text-xs uppercase tracking-[1px] text-foreground-muted"
-                style={proseDirectionStyle(question.header, setDirection)}
-              >
-                {question.header}
-              </Text>
+              {props.omitFirstHeader && index === 0 ? null : (
+                <Text
+                  className="font-t3-bold text-xs uppercase tracking-[1px] text-foreground-muted"
+                  style={proseDirectionStyle(question.header, setDirection)}
+                >
+                  {question.header}
+                </Text>
+              )}
               <QuestionText
                 markdown={question.question}
                 environmentId={props.environmentId}
