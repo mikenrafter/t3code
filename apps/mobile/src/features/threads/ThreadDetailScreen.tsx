@@ -1585,6 +1585,7 @@ function ThreadDetailBody(
           isOpenRequest={currentQuestion !== null}
           onClose={closeQuestion}
           onAnswered={closeQuestion}
+          onDismissed={closeQuestion}
           onStale={() => {}}
           onOpenThread={() => {
             closeQuestion();
