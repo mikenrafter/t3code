@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import { LockIcon } from "lucide-react";
+import { CircleAlertIcon, CircleArrowRightIcon, ClockIcon, LockIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { QuestionNumberPill } from "./QuestionNumberPill";
@@ -11,6 +11,13 @@ const urgencyClass = (urgency: InboxQuestion["urgency"]) =>
     : urgency === "waiting"
       ? "text-warning-foreground"
       : "text-success-foreground";
+
+const UrgencyIcon = (urgency: InboxQuestion["urgency"]) =>
+  urgency === "blocking"
+    ? CircleAlertIcon
+    : urgency === "waiting"
+      ? ClockIcon
+      : CircleArrowRightIcon;
 
 function UrgencyWord({ urgency }: { readonly urgency: InboxQuestion["urgency"] }) {
   return urgency === "blocking" ? (
@@ -30,12 +37,19 @@ export function QuestionInboxLabel({
   readonly number?: string | undefined;
 }) {
   if (number !== undefined) {
+    const Icon = UrgencyIcon(question.urgency);
     // A numbered question reads as one line: its pill, its text, and the urgency at the end.
     return (
       <span className="flex min-w-0 flex-1 items-start gap-2">
         <QuestionNumberPill number={number} className="mt-0.5" />
         <span className="min-w-0 flex-1 wrap-anywhere text-sm leading-snug">{question.label}</span>
-        <span className={cn("shrink-0 text-xs font-bold", urgencyClass(question.urgency))}>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 text-xs font-bold",
+            urgencyClass(question.urgency),
+          )}
+        >
+          <Icon aria-hidden className="size-3" />
           <UrgencyWord urgency={question.urgency} />
         </span>
       </span>

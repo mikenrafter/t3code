@@ -526,6 +526,8 @@ it("draws numbered questions and answers as the series design does", async () =>
   expect(
     Math.abs(urgency.getBoundingClientRect().top - pill.getBoundingClientRect().top),
   ).toBeLessThan(8);
+  // v3.1 draws a clock beside "Waiting" (fidelity 4A).
+  expect(urgency.querySelector("svg")).not.toBeNull();
 
   const replaced = box.querySelector<HTMLElement>("[data-replaced-question]")!;
   expect(replaced.textContent).toMatch(/replaces\s*Q-10\s*Three measures/);
