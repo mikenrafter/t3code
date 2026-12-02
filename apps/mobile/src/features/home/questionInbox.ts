@@ -199,8 +199,8 @@ export function groupInboxSeries<Entry extends SeriesEntry>(
     }
     if (placed.has(key)) continue;
     placed.add(key);
-    const open = all.filter((member) => !isAnswered(member)).toSorted(compareSeriesMembers);
-    const answeredHere = all.filter(isAnswered).toSorted(compareSeriesMembers);
+    const open = [...all.filter((member) => !isAnswered(member))].sort(compareSeriesMembers);
+    const answeredHere = [...all.filter(isAnswered)].sort(compareSeriesMembers);
     const serverAnswered = progress?.answeredMembers ?? [];
     items.push({
       type: "series",
