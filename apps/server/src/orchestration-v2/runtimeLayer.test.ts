@@ -15673,6 +15673,7 @@ it.effect(
             {
               answered: 1,
               total: 3,
+              position: 3,
               answeredMembers: [
                 { requestId: first.requestId, questionNumber: "Q-01", header: "Signing" },
               ],

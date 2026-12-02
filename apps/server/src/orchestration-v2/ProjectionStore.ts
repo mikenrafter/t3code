@@ -9777,6 +9777,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   seriesProgress: {
                     answered: answeredMembers.length,
                     total: members.length,
+                    position:
+                      members.findIndex((member) => member.requestId === card.requestId) + 1,
                     answeredMembers: answeredMembers.map((member) => ({
                       requestId: member.requestId,
                       ...(member.questionNumber === undefined

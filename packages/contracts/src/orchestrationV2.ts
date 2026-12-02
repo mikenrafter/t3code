@@ -1667,6 +1667,8 @@ export type OrchestrationV2ReplacedQuestionCard = typeof OrchestrationV2Replaced
 export const OrchestrationV2QuestionSeriesProgress = Schema.Struct({
   answered: NonNegativeInt,
   total: NonNegativeInt,
+  /** This question's place among the members, counting from 1, whatever the answering order. */
+  position: NonNegativeInt,
   /** Answered members in series order, for the greyed rows of an expanded series. */
   answeredMembers: Schema.Array(
     Schema.Struct({
