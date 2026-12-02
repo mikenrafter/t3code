@@ -53,6 +53,16 @@ export function nextQuestionNumber(
 const startedMillis = (item: QuestionItem) =>
   item.startedAt === null ? 0 : DateTime.toEpochMillis(item.startedAt);
 
+/** A member may join by id alone, so the title is the first one any member of the series carries. */
+export function seriesTitle(item: QuestionItem, members: ReadonlyArray<QuestionItem>): string {
+  return (
+    item.series?.title ??
+    members.find((member) => member.series?.title !== undefined)?.series?.title ??
+    item.series?.id ??
+    ""
+  );
+}
+
 /** Series order: position first (members without one come last), then creation, then ordinal. */
 export function seriesMembers(
   items: ReadonlyArray<QuestionItem>,
@@ -81,17 +91,36 @@ export interface AnswerMessageInput {
   readonly hasAttachments: boolean;
 }
 
+/** The values an answer carries, whether the client sent one string, a list or `{ answers }`. */
+function pickedAnswers(raw: unknown): ReadonlyArray<string> {
+  return typeof raw === "string"
+    ? [raw]
+    : Array.isArray(raw)
+      ? (raw as ReadonlyArray<string>)
+      : typeof raw === "object" && raw !== null && "answers" in raw
+        ? (raw.answers as ReadonlyArray<string>)
+        : [];
+}
+
+/** What a question's answer reads as to its owner: the labels of the options chosen. */
+export function chosenLabels(item: QuestionItem): string {
+  const question = item.questions[0];
+  const raw = question === undefined ? undefined : item.questionAnswer?.answers[question.id];
+  return pickedAnswers(raw)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+    .map(
+      (value) =>
+        question?.options.find((option) => (option.value ?? option.label) === value)?.label ??
+        value,
+    )
+    .join(", ");
+}
+
 function chosenAndNote(input: AnswerMessageInput) {
   const question = input.item.questions[0]!;
   const raw = input.rawAnswer;
-  const picked =
-    typeof raw === "string"
-      ? [raw]
-      : Array.isArray(raw)
-        ? (raw as ReadonlyArray<string>)
-        : typeof raw === "object" && raw !== null && "answers" in raw
-          ? (raw.answers as ReadonlyArray<string>)
-          : [];
+  const picked = pickedAnswers(raw);
   const note =
     typeof raw === "object" && raw !== null && "note" in raw && typeof raw.note === "string"
       ? raw.note.trim()
@@ -136,7 +165,7 @@ export function renderAnswerMessage(input: AnswerMessageInput): string {
     ...(!inSeries
       ? []
       : [
-          `series "${item.series!.title ?? item.series!.id}"${
+          `series "${seriesTitle(item, members)}"${
             position < 0 ? "" : ` ${position + 1}/${members.length}`
           }`,
         ]),

@@ -6,6 +6,12 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
+import {
+  chosenLabels,
+  isQuestionItem,
+  seriesMembers,
+  type QuestionItem,
+} from "./QuestionSeries.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -9614,19 +9620,61 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ORDER BY json_extract(request.payload_json, '$.responseCapability.type') = 'live' DESC,
           request.created_at ASC, request.runtime_request_id ASC, item.ordinal DESC, item.turn_item_id ASC
       `;
+    /** Rows for the thread's questions by request id, whatever their status. */
+    const readQuestionRowsByRequestId = (
+      threadIds: ReadonlySet<ThreadId>,
+      ids: ReadonlySet<string>,
+    ) =>
+      threadIds.size === 0 || ids.size === 0
+        ? Effect.succeed([])
+        : sql<{
+            readonly thread_id: ThreadId;
+            readonly request_json: string;
+            readonly item_json: string;
+          }>`
+            SELECT request.thread_id, request.payload_json AS request_json,
+              item.payload_json AS item_json
+            FROM orchestration_v2_projection_runtime_requests AS request
+            CROSS JOIN orchestration_v2_projection_turn_items AS item
+              ON item.thread_id = request.thread_id
+              AND item.node_id = request.node_id
+              AND item.type = 'user_input_request'
+              AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
+            WHERE request.kind = 'user_input'
+              AND request.thread_id IN ${sql.in([...threadIds])}
+              AND request.runtime_request_id IN ${sql.in([...ids])}
+          `;
+    /** Every question of the given series, for the progress counts on an open question. */
+    const readSeriesRows = (threadIds: ReadonlySet<ThreadId>, seriesIds: ReadonlySet<string>) =>
+      threadIds.size === 0 || seriesIds.size === 0
+        ? Effect.succeed([])
+        : sql<{
+            readonly thread_id: ThreadId;
+            readonly request_json: string;
+            readonly item_json: string;
+          }>`
+            SELECT item.thread_id, request.payload_json AS request_json,
+              item.payload_json AS item_json
+            FROM orchestration_v2_projection_turn_items AS item
+            CROSS JOIN orchestration_v2_projection_runtime_requests AS request
+              ON request.thread_id = item.thread_id
+              AND request.node_id = item.node_id
+              AND request.runtime_request_id = json_extract(item.payload_json, '$.requestId')
+            WHERE item.type = 'user_input_request'
+              AND item.thread_id IN ${sql.in([...threadIds])}
+              AND json_extract(item.payload_json, '$.series.id') IN ${sql.in([...seriesIds])}
+          `;
     const decodePendingQuestionRows = Effect.fn("ProjectionStore.decodePendingQuestionRows")(
       function* (rows: Effect.Success<ReturnType<typeof readPendingQuestionRows>>) {
         type Card = OrchestrationV2PendingQuestionCard & { readonly threadId: ThreadId };
         const questions: Array<Card> = [];
         const replaced = new Map<RuntimeRequestId, Array<OrchestrationV2ReplacedQuestionCard>>();
         const seen = new Set<RuntimeRequestId>();
-        for (const row of rows) {
-          const request = yield* decodeRuntimeRequestPayload(row.request_json);
-          if (request.responseCapability.type === "not_resumable" || seen.has(request.id)) continue;
-          const item = yield* decodeTurnItemPayload(row.item_json);
-          if (item.type !== "user_input_request" || item.questions.length === 0) continue;
-          seen.add(request.id);
-          const card = {
+        const cardFor = (
+          request: OrchestrationV2RuntimeRequest,
+          item: Extract<OrchestrationV2TurnItem, { readonly type: "user_input_request" }>,
+        ) =>
+          ({
             requestId: request.id,
             turnItemId: item.id,
             questions: item.questions,
@@ -9636,20 +9684,109 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ...(item.series === undefined ? {} : { series: item.series }),
             ...(item.supersedes === undefined ? {} : { supersedes: item.supersedes }),
             createdAt: request.createdAt,
-          } as const;
+          }) as const;
+        const nest = (
+          card: ReturnType<typeof cardFor>,
+          supersededBy: RuntimeRequestId,
+          lateAnswer?: string,
+        ) =>
+          replaced.set(supersededBy, [
+            ...(replaced.get(supersededBy) ?? []),
+            {
+              ...card,
+              supersededBy,
+              ...(lateAnswer === undefined || lateAnswer === "" ? {} : { lateAnswer }),
+            },
+          ]);
+        for (const row of rows) {
+          const request = yield* decodeRuntimeRequestPayload(row.request_json);
+          if (request.responseCapability.type === "not_resumable" || seen.has(request.id)) continue;
+          const item = yield* decodeTurnItemPayload(row.item_json);
+          if (item.type !== "user_input_request" || item.questions.length === 0) continue;
+          seen.add(request.id);
+          const card = cardFor(request, item);
           if (item.supersededBy !== undefined) {
             // A superseded question stays answerable under its replacement, not in the shelf.
-            replaced.set(item.supersededBy, [
-              ...(replaced.get(item.supersededBy) ?? []),
-              { ...card, supersededBy: item.supersededBy },
-            ]);
+            nest(card, item.supersededBy);
             continue;
           }
           questions.push({ threadId: row.thread_id, ...card });
         }
+
+        // A superseded question closes when it is replaced and again when it gets a late answer. It
+        // stays under its replacement, with that answer, until the replacement is answered.
+        const replacedIds = new Set(questions.flatMap((card) => card.supersedes ?? []));
+        const replacedRows = yield* readQuestionRowsByRequestId(
+          new Set(questions.map((card) => card.threadId)),
+          replacedIds,
+        );
+        for (const row of replacedRows) {
+          const request = yield* decodeRuntimeRequestPayload(row.request_json);
+          if (seen.has(request.id)) continue;
+          const item = yield* decodeTurnItemPayload(row.item_json);
+          if (
+            item.type !== "user_input_request" ||
+            item.questions.length === 0 ||
+            item.supersededBy === undefined ||
+            request.responseCapability.type !== "message" ||
+            request.decision === "cancel" ||
+            request.decision === "decline"
+          )
+            continue;
+          seen.add(request.id);
+          nest(cardFor(request, item), item.supersededBy, chosenLabels(item));
+        }
+
+        const seriesRows = yield* readSeriesRows(
+          new Set(questions.map((card) => card.threadId)),
+          new Set(questions.flatMap((card) => (card.series === undefined ? [] : [card.series.id]))),
+        );
+        const seriesItems = new Map<string, Array<QuestionItem>>();
+        const answeredRequestIds = new Set<RuntimeRequestId>();
+        for (const row of seriesRows) {
+          const request = yield* decodeRuntimeRequestPayload(row.request_json);
+          const item = yield* decodeTurnItemPayload(row.item_json);
+          if (!isQuestionItem(item) || item.series === undefined) continue;
+          const key = `${row.thread_id}\u0000${item.series.id}`;
+          seriesItems.set(key, [...(seriesItems.get(key) ?? []), item]);
+          if (
+            request.status === "resolved" &&
+            request.decision !== "cancel" &&
+            request.decision !== "decline"
+          )
+            answeredRequestIds.add(request.id);
+        }
         return questions.map((card) => {
           const nested = replaced.get(card.requestId);
-          return nested === undefined ? card : { ...card, replaces: nested };
+          const members =
+            card.series === undefined
+              ? []
+              : seriesMembers(
+                  seriesItems.get(`${card.threadId}\u0000${card.series.id}`) ?? [],
+                  card.series.id,
+                );
+          const answeredMembers = members.filter((member) =>
+            answeredRequestIds.has(member.requestId),
+          );
+          return {
+            ...card,
+            ...(nested === undefined ? {} : { replaces: nested }),
+            ...(members.length === 0
+              ? {}
+              : {
+                  seriesProgress: {
+                    answered: answeredMembers.length,
+                    total: members.length,
+                    answeredMembers: answeredMembers.map((member) => ({
+                      requestId: member.requestId,
+                      ...(member.questionNumber === undefined
+                        ? {}
+                        : { questionNumber: member.questionNumber }),
+                      header: member.questions[0]?.header ?? "",
+                    })),
+                  },
+                }),
+          };
         });
       },
     );

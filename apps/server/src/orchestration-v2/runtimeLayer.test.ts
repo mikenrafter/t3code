@@ -15454,6 +15454,323 @@ it.effect("keeps a late answer while both supersession links point to the open r
   }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
 );
 
+// why: a superseded question that stays "pending" is a ghost request for every pending-request
+// consumer (shell, composer, compaction, move). Fix-r1 S1.
+// # catches: leaving the superseded request pending, or closing it as not_resumable so a late
+// answer is refused.
+it.effect("closes a superseded question's request and node while the replacement stays open", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-ghost-request");
+    yield* createInboxPilotThread(threadId);
+    const askingRun = yield* startInboxPilotRun(threadId);
+    const original = yield* askPilotQuestion(threadId, { id: "qs-x" });
+    const replacement = yield* askPilotQuestion(threadId, {
+      id: "qs-y",
+      supersedes: [original.requestId],
+    });
+
+    const afterSupersede = yield* orchestrator.getThreadProjection(threadId);
+    const closed = afterSupersede.runtimeRequests.find(({ id }) => id === original.requestId)!;
+    assert.deepInclude(closed, { status: "cancelled", responseCapability: { type: "message" } });
+    assert.isNotNull(closed.resolvedAt);
+    assert.strictEqual(
+      afterSupersede.nodes.find(({ id }) => id === closed.nodeId)?.status,
+      "cancelled",
+    );
+    assert.deepEqual(
+      afterSupersede.runtimeRequests
+        .filter(({ status }) => status === "pending")
+        .map(({ id }) => id),
+      [replacement.requestId],
+    );
+    const shell = yield* orchestrator.getThreadShell(threadId);
+    assert.strictEqual(shell?.pendingRuntimeRequest?.id, replacement.requestId);
+    assert.deepEqual(
+      shell?.pendingQuestions?.map(({ requestId, replaces }) => [
+        requestId,
+        replaces?.map((card) => card.requestId),
+      ]),
+      [[replacement.requestId, [original.requestId]]],
+    );
+
+    yield* endInboxPilotRun(askingRun, "series-ghost-request");
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-ghost-request:replacement"),
+      threadId,
+      requestId: replacement.requestId,
+      answers: { "qs-y": "Android" },
+    });
+    const answered = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      answered.runtimeRequests.filter(({ status }) => status === "pending"),
+      [],
+    );
+    assert.isNull((yield* orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest);
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: v3.1 promises a late answer still reaches the agent after the replacement is answered, once.
+// # catches: refusing the late answer on the closed request, accepting it twice, or accepting a
+// decline or cancel on it.
+it.effect(
+  "delivers exactly one late answer to a superseded question after its replacement is answered",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("series-late-once");
+      yield* createInboxPilotThread(threadId);
+      const askingRun = yield* startInboxPilotRun(threadId);
+      const original = yield* askPilotQuestion(threadId, { id: "qs-x" });
+      const replacement = yield* askPilotQuestion(threadId, {
+        id: "qs-y",
+        supersedes: [original.requestId],
+      });
+      yield* endInboxPilotRun(askingRun, "series-late-once");
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("series-late-once:replacement"),
+        threadId,
+        requestId: replacement.requestId,
+        answers: { "qs-y": "Android" },
+      });
+      const lateAnswer = (name: string, extra: Record<string, unknown> = {}) =>
+        orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`series-late-once:${name}`),
+          threadId,
+          requestId: original.requestId,
+          answers: { "qs-x": "Android" },
+          ...extra,
+        });
+
+      const dismissed = yield* lateAnswer("decline", { decision: "decline" }).pipe(Effect.flip);
+      assert.include(String(dismissed.cause), "cancelled");
+      yield* lateAnswer("first");
+      const delivered = (yield* orchestrator.getThreadProjection(threadId)).messages.filter(
+        ({ id }) => id === `async-answer:${original.requestId}`,
+      );
+      assert.lengthOf(delivered, 1);
+      assert.include(delivered[0]!.text, "superseded by Q-02");
+      const afterLate = yield* orchestrator.getThreadProjection(threadId);
+      assert.strictEqual(
+        afterLate.runtimeRequests.find(({ id }) => id === original.requestId)?.status,
+        "resolved",
+      );
+
+      const second = yield* lateAnswer("second").pipe(Effect.flip);
+      assert.include(String(second.cause), "already answered");
+      assert.lengthOf(
+        (yield* orchestrator.getThreadProjection(threadId)).messages.filter(
+          ({ id }) => id === `async-answer:${original.requestId}`,
+        ),
+        1,
+      );
+    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: only a deliberate supersede may reopen a closed request; an interrupted run's question and
+// any other cancelled question stay closed. Fix-r1 S1.
+// # catches: letting the late-answer guard accept any cancelled message request, or any
+// not_resumable one.
+it.effect("keeps a closed question that was not superseded closed to answers", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("series-closed-not-superseded");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const cases = [
+      {
+        name: "interrupted",
+        responseCapability: { type: "not_resumable", reason: "The run was interrupted." } as const,
+        refusal: "is cancelled",
+      },
+      {
+        name: "cancelled",
+        responseCapability: { type: "message" } as const,
+        refusal: "is cancelled",
+      },
+    ];
+    for (const { name, responseCapability, refusal } of cases) {
+      const asked = yield* askPilotQuestion(threadId, { id: `qs-${name}` });
+      const request = (yield* orchestrator.getThreadProjection(threadId)).runtimeRequests.find(
+        ({ id }) => id === asked.requestId,
+      )!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`series-closed-not-superseded:${name}:closed`),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId: request.nodeId,
+            occurredAt: now,
+            payload: { ...request, status: "cancelled", resolvedAt: now, responseCapability },
+          },
+        ],
+      });
+      const rejected = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`series-closed-not-superseded:${name}:respond`),
+          threadId,
+          requestId: asked.requestId,
+          answers: { [`qs-${name}`]: "Android" },
+        })
+        .pipe(Effect.flip);
+      assert.include(String(rejected.cause), refusal, name);
+    }
+    assert.lengthOf(
+      (yield* orchestrator.getThreadProjection(threadId)).messages.filter(({ id }) =>
+        id.startsWith("async-answer:"),
+      ),
+      0,
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: a client that misses an answer must still show the series' real progress (fix-r1 S4).
+// # catches: counting only pending members, counting superseded members, or omitting an answered
+// member from the list the expanded series card shows.
+it.effect(
+  "counts a series over its answered, dismissed and open members but not superseded ones",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("series-progress");
+      yield* createInboxPilotThread(threadId);
+      yield* startInboxPilotRun(threadId);
+      const series = { id: "release", title: "Release checks" };
+      const first = yield* askPilotQuestion(threadId, { header: "Signing", series });
+      const old = yield* askPilotQuestion(threadId, { header: "Old scope", series });
+      const dismissed = yield* askPilotQuestion(threadId, { header: "Archive", series });
+      yield* TestClock.adjust("1 second");
+      yield* askPilotQuestion(threadId, { header: "Scope", series, supersedes: [old.requestId] });
+      yield* TestClock.adjust("1 second");
+      yield* askPilotQuestion(threadId, { header: "Unrelated" });
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("series-progress:answer"),
+        threadId,
+        requestId: first.requestId,
+        answers: { platform: "Android" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.user-input.dismiss",
+        commandId: CommandId.make("series-progress:dismiss"),
+        threadId,
+        requestId: dismissed.requestId,
+      });
+
+      const cards = (yield* orchestrator.getThreadShell(threadId))?.pendingQuestions ?? [];
+      assert.deepEqual(
+        cards.map(({ questions, seriesProgress }) => [questions[0]!.header, seriesProgress]),
+        [
+          [
+            "Scope",
+            {
+              answered: 1,
+              total: 3,
+              answeredMembers: [
+                { requestId: first.requestId, questionNumber: "Q-01", header: "Signing" },
+              ],
+            },
+          ],
+          ["Unrelated", undefined],
+        ],
+      );
+    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: v3.1 keeps a superseded question under its replacement, with its late answer, until the
+// replacement is answered (fix-r1 4.4/4.5/3.3 and the ProjectionStore nit).
+// # catches: dropping the superseded card from `replaces` once its request resolves, or keeping
+// it after the replacement is answered.
+it.effect(
+  "keeps a late-answered superseded question nested until the replacement is answered",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("series-late-nested");
+      yield* createInboxPilotThread(threadId);
+      const askingRun = yield* startInboxPilotRun(threadId);
+      const original = yield* askPilotQuestion(threadId, {
+        id: "qs-x",
+        header: "Three measures",
+        options: [{ label: "Three", description: "Use all three", value: "three" }],
+      });
+      const replacement = yield* askPilotQuestion(threadId, {
+        id: "qs-y",
+        supersedes: [original.requestId],
+      });
+      yield* endInboxPilotRun(askingRun, "series-late-nested");
+      const replaced = () =>
+        orchestrator
+          .getThreadShell(threadId)
+          .pipe(Effect.map((shell) => shell?.pendingQuestions?.[0]?.replaces));
+
+      const before = yield* replaced();
+      assert.deepEqual(
+        before?.map(({ requestId, lateAnswer }) => [requestId, lateAnswer]),
+        [[original.requestId, undefined]],
+      );
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("series-late-nested:late"),
+        threadId,
+        requestId: original.requestId,
+        answers: { "qs-x": "three" },
+      });
+      const after = yield* replaced();
+      assert.deepEqual(
+        after?.map(({ requestId, lateAnswer }) => [requestId, lateAnswer]),
+        [[original.requestId, "Three"]],
+      );
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("series-late-nested:replacement"),
+        threadId,
+        requestId: replacement.requestId,
+        answers: { "qs-y": "Android" },
+      });
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.pendingQuestions ?? [], []);
+    }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: a question may join a series by id alone; the agent must still read the series' title (S5).
+// # catches: falling back to the raw series id when the answered member carries no title.
+it.effect("names a titleless series joiner by the title its siblings carry", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-joiner-title");
+    yield* createInboxPilotThread(threadId);
+    const askingRun = yield* startInboxPilotRun(threadId);
+    yield* askPilotQuestion(threadId, {
+      header: "Signing",
+      series: { id: "release", title: "Release checks" },
+    });
+    const joiner = yield* askPilotQuestion(threadId, {
+      header: "Distribution",
+      series: { id: "release", position: 1 },
+    });
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-joiner-title:respond"),
+      threadId,
+      requestId: joiner.requestId,
+      answers: { platform: "Android" },
+    });
+    yield* endInboxPilotRun(askingRun, "series-joiner-title");
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    assert.include(
+      messages.find(({ id }) => id === `async-answer:${joiner.requestId}`)?.text,
+      '· series "Release checks" 1/2]',
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
 // # catches: using creation order ahead of position, dropping closed members from
 // the denominator, matching sibling series across threads, or conflating a label and value.
 it.effect("identifies and orders the delivered answer and its remaining series siblings", () =>

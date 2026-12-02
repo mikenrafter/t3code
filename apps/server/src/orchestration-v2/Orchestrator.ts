@@ -11970,7 +11970,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Runtime request ${command.requestId} was not found.`,
         });
       }
-      if (runtimeRequest.status !== "pending") {
+      // A superseded question closes as "cancelled" but keeps its message capability, so its owner
+      // can still send one late answer. Any other closed request stays closed.
+      const isLateAnswerToSupersededQuestion =
+        runtimeRequest.status === "cancelled" &&
+        runtimeRequest.kind === "user_input" &&
+        runtimeRequest.responseCapability.type === "message" &&
+        command.decision !== "cancel" &&
+        command.decision !== "decline" &&
+        context.item?.type === "user_input_request" &&
+        context.item.supersededBy !== undefined;
+      if (runtimeRequest.status !== "pending" && !isLateAnswerToSupersededQuestion) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -17009,13 +17019,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(supersedes.length === 0 ? {} : { supersedes }),
           },
         });
+        // The replaced request and node close now, so no consumer of "pending" sees a ghost. The
+        // request keeps its message capability: one late answer is still accepted (see
+        // dispatchRuntimeRequestRespond).
         for (const replaced of supersededItems) {
-          yield* write({
-            ...common,
-            type: "turn-item.updated",
+          const replacedContext = yield* projectionStore
+            .getRuntimeResponseContext(command.threadId, replaced.requestId)
+            .pipe(mapDispatchError(command));
+          const replacedScope = {
             threadId: command.threadId,
+            occurredAt: now,
             ...(replaced.runId === null ? {} : { runId: replaced.runId }),
             ...(replaced.nodeId === null ? {} : { nodeId: replaced.nodeId }),
+          };
+          if (replacedContext.request !== undefined) {
+            yield* write({
+              ...replacedScope,
+              type: "runtime-request.updated",
+              payload: { ...replacedContext.request, status: "cancelled", resolvedAt: now },
+            });
+          }
+          if (replacedContext.node !== undefined) {
+            yield* write({
+              ...replacedScope,
+              type: "node.updated",
+              payload: { ...replacedContext.node, status: "cancelled", completedAt: now },
+            });
+          }
+          yield* write({
+            ...replacedScope,
+            type: "turn-item.updated",
             payload: {
               ...replaced,
               status: "cancelled",
