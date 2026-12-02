@@ -746,7 +746,7 @@ export function QuestionInboxShelf(props: {
           key={questionKey(selected)}
           entry={currentEntry ?? selected}
           now={props.now}
-          // A late answer already sent, from this or another device, closes the sheet.
+          // Once a late answer is recorded, from any device, the sheet shows the already-answered state.
           isOpenRequest={currentEntry !== undefined && currentEntry.question.lateAnswer === undefined}
           onClose={close}
           note={note}
@@ -909,7 +909,11 @@ function SeriesCard(props: {
           {group.open.map((member) => (
             <View key={questionKey(member)} className="flex-row items-start gap-1.5 py-1.5">
               {member.question.questionNumber ? (
-                <Pressable accessibilityRole="button" onPress={() => props.onOpen(member)}>
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={{ top: 6, bottom: 6, right: 6 }}
+                  onPress={() => props.onOpen(member)}
+                >
                   <QuestionNumberPill number={member.question.questionNumber} />
                 </Pressable>
               ) : null}
@@ -917,6 +921,7 @@ function SeriesCard(props: {
               <View className="min-w-0 flex-1 gap-0.5">
                 <Pressable
                   accessibilityRole="button"
+                  hitSlop={{ top: 6, bottom: 6 }}
                   className="flex-row items-center justify-between gap-2"
                   onPress={() => props.onOpen(member)}
                 >

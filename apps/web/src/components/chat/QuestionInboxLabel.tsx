@@ -12,7 +12,7 @@ const urgencyClass = (urgency: InboxQuestion["urgency"]) =>
       ? "text-warning-foreground"
       : "text-success-foreground";
 
-const UrgencyIcon = (urgency: InboxQuestion["urgency"]) =>
+const urgencyIcon = (urgency: InboxQuestion["urgency"]) =>
   urgency === "blocking"
     ? CircleAlertIcon
     : urgency === "waiting"
@@ -37,7 +37,7 @@ export function QuestionInboxLabel({
   readonly number?: string | undefined;
 }) {
   if (number !== undefined) {
-    const Icon = UrgencyIcon(question.urgency);
+    const Icon = urgencyIcon(question.urgency);
     // A numbered question reads as one line: its pill, its text, and the urgency at the end.
     return (
       <span className="flex min-w-0 flex-1 items-start gap-2">

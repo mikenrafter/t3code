@@ -9695,7 +9695,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             {
               ...card,
               supersededBy,
-              ...(lateAnswer === undefined || lateAnswer === "" ? {} : { lateAnswer }),
+              ...(lateAnswer === undefined ? {} : { lateAnswer }),
             },
           ]);
         for (const row of rows) {
