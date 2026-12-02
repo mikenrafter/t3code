@@ -72,6 +72,28 @@ describe("V2 client presentation", () => {
     }
   });
 
+  it("counts only a question the agent waits on as blocking", () => {
+    // why: a full-screen app closes for blocking input; an async inbox question must leave it open.
+    // catches: treating every user_input request as blocking, or a missing flag as async.
+    const cases = [
+      [{ blocking: false }, false],
+      [{ blocking: true }, true],
+      [{}, true],
+    ] as const;
+    for (const [capability, blocking] of cases) {
+      const shell = presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("request-question"),
+          kind: "user_input",
+          createdAt: v2ThreadShell.updatedAt,
+          ...capability,
+        },
+      });
+      expect(shell.hasBlockingUserInput).toBe(blocking);
+    }
+  });
+
   it("parks a thread that never ran at idle while a pull request watch holds it", () => {
     const watch = {
       taskId: "pull-request-watch:github.com/acme/app#1",

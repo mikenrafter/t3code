@@ -135,10 +135,11 @@ function McpAppFullscreen({
   const [app, setApp] = useState(derived);
   if (derived?.attachmentId !== app?.attachmentId) setApp(derived);
   const conversation = useThreadShell(scopeThreadRef(environmentId, conversationThreadId));
+  // Async questions wait in the inbox, so they leave the app open; approvals and blocking questions close it.
   const awaitingUser =
-    conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
+    conversation?.hasPendingApprovals === true || conversation?.hasBlockingUserInput === true;
   // A request for the user is server state with no local handler to react in.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused screen through the navigator when the server asks the user for input or approval
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused screen through the navigator when the server asks the user for a blocking answer or approval
   useEffect(() => {
     if (awaitingUser && focused && !exitPending.current) navigation.goBack();
   }, [awaitingUser, focused, navigation]);
