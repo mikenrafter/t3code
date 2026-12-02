@@ -44,6 +44,7 @@ import {
   workEntryIndicatesToolSuccess,
   workEntryIndicatesToolNeutralStatus,
   workLogEntryIsToolLike,
+  type ReplacedQuestionSummary,
   type TimelineEntry,
   type WorkLogEntry,
 } from "../../session-logic";
@@ -675,6 +676,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       projectedItem: OrchestrationV2ProjectedTurnItem;
       subagents?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+      replaces?: ReadonlyArray<ReplacedQuestionSummary>;
       resourceSummary?: boolean;
     }
   | {
@@ -2294,6 +2296,7 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
+        ...(timelineEntry.replaces === undefined ? {} : { replaces: timelineEntry.replaces }),
       });
       continue;
     }

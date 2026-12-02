@@ -363,6 +363,8 @@ interface MessagesTimelineProps {
   inboxQuestions?: readonly InboxQuestion[];
   sidebarQuestionJump?: QuestionJump | null;
   onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
+  /** Compact numbered answers and group superseded questions. On unless the Lab is off. */
+  seriesPresentation?: boolean;
   findExpanded?: boolean;
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
@@ -464,6 +466,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   inboxQuestions = NO_INBOX_QUESTIONS,
   sidebarQuestionJump = null,
   onOpenQuestion,
+  seriesPresentation = true,
 }: MessagesTimelineProps) {
   const gt = useGT();
   const canvas = useChatCanvas();
@@ -1240,6 +1243,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onRevertToTurnCount,
     onRunShellCommand,
     findActive,
+    seriesPresentation,
     onImageExpand,
     onFileOpen,
     onUseArtifactTemplate,

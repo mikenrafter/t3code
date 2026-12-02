@@ -161,6 +161,9 @@ export function prepareQuestionTimeline(
                 kind: "event",
                 createdAt: entry.createdAt,
                 projectedItem: entry.entry.projectedItem,
+                ...(entry.entry.questionReplaces === undefined
+                  ? {}
+                  : { replaces: entry.entry.questionReplaces }),
                 ...(entry.attempt === undefined ? {} : { attempt: entry.attempt }),
               };
               questionEventEntries.set(entry, event);

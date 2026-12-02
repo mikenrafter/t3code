@@ -1,3 +1,5 @@
+import { parseAnswerMessage } from "@t3tools/shared/questionAnswerMessage";
+import { CompactAnswerRow } from "./CompactAnswerRow";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -268,6 +270,13 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  if (
+    ctx.seriesPresentation &&
+    row.message.id.startsWith("async-answer:") &&
+    parseAnswerMessage(row.message.text) !== null
+  ) {
+    return <CompactAnswerRow text={row.message.text} />;
+  }
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}

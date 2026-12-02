@@ -4,7 +4,13 @@ import { LockIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import type { InboxQuestion } from "./questionInbox";
 
-export function QuestionInboxLabel({ question }: { readonly question: InboxQuestion }) {
+export function QuestionInboxLabel({
+  question,
+  number,
+}: {
+  readonly question: InboxQuestion;
+  readonly number?: string | undefined;
+}) {
   return (
     <span className="flex min-w-0 flex-col items-start gap-1">
       <span className="flex flex-wrap items-center gap-1.5 text-2xs">
@@ -14,6 +20,11 @@ export function QuestionInboxLabel({ question }: { readonly question: InboxQuest
             <T>Password request</T>
           </span>
         ) : null}
+        {number === undefined ? null : (
+          <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
+            {number}
+          </span>
+        )}
         <span
           className={cn(
             "rounded px-1.5 py-0.5 font-medium",

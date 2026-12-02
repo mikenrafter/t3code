@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./questionAnswerMessage": {
+      "types": "./src/questionAnswerMessage.ts",
+      "import": "./src/questionAnswerMessage.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

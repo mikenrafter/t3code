@@ -1721,6 +1721,7 @@ export default function ChatView(props: ChatViewProps) {
     optimisticMessages: optimisticUserMessages,
     anchoredMessages: anchoredTimelineMessages,
     attachmentUrlById: timelineAttachmentUrlById,
+    seriesPresentation: questionInboxEnabled,
     ...(serverProjection === null
       ? {}
       : {
@@ -3721,6 +3722,7 @@ export default function ChatView(props: ChatViewProps) {
                   inboxQuestions={inboxQuestions}
                   sidebarQuestionJump={sidebarQuestionJump}
                   onOpenQuestion={openTimelineQuestion}
+                  seriesPresentation={questionInboxEnabled}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

@@ -11,6 +11,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type RunId,
+  type RuntimeRequestId,
   type ToolActivitySurface,
   type ToolActivityIcon,
   type ToolActivitySource,
@@ -52,6 +53,7 @@ import {
 } from "./types";
 import { m, type MessageResolver } from "./i18n/messages";
 import * as DateTime from "effect/DateTime";
+import { parseAnswerMessage } from "@t3tools/shared/questionAnswerMessage";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 
@@ -68,8 +70,20 @@ export type WorkLogToolLifecycleStatus =
   | "declined"
   | "stopped";
 
+/** A superseded question shown inside the question that replaced it. */
+export interface ReplacedQuestionSummary {
+  readonly requestId: RuntimeRequestId;
+  readonly questionNumber?: string;
+  readonly header: string;
+  /** The late answer already sent to the agent, when there is one. */
+  readonly lateAnswer?: string;
+}
+
 export interface WorkLogEntry {
   readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionReplaces?: ReadonlyArray<ReplacedQuestionSummary>;
+  /** The exact text sent to the agent for a numbered answer, stored when the answer arrived. */
+  readonly questionAnswerMessage?: string;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;
@@ -154,6 +168,7 @@ export type TimelineEntry = (
       readonly kind: "event";
       readonly createdAt: string;
       readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+      readonly replaces?: ReadonlyArray<ReplacedQuestionSummary>;
     }
 ) & {
   readonly attempt?: TimelineAttempt;
@@ -572,6 +587,58 @@ export interface TimelineEntriesInput {
   readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
   readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   readonly resolve?: MessageResolver;
+  /** Groups superseded questions under their replacement and compacts numbered answers. Default on. */
+  readonly seriesPresentation?: boolean;
+}
+
+type QuestionItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_input_request" }>;
+
+function questionChoice(item: QuestionItem, answerMessage: string | undefined): string | undefined {
+  const parsed = answerMessage === undefined ? null : parseAnswerMessage(answerMessage);
+  if (parsed !== null) return parsed.chosen;
+  const first = item.questions[0];
+  const answer = first === undefined ? undefined : item.questionAnswer?.answers[first.id];
+  return typeof answer === "string" ? answer : undefined;
+}
+
+/**
+ * Questions that were superseded stay out of the timeline: a replacement that is still open carries
+ * them, and one that is answered hides them. Numbered answers keep the text the agent received.
+ */
+function deriveQuestionSeries(
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  enabled: boolean,
+) {
+  const hiddenItemIds = new Set<string>();
+  const hiddenMessageIds = new Set<string>();
+  const answerMessages = new Map<string, string>();
+  const answerMessageRunIds = new Map<string, RunId | null>();
+  const questions = new Map<RuntimeRequestId, QuestionItem>();
+  if (!enabled) return { hiddenItemIds, hiddenMessageIds, answerMessages, questions };
+  for (const { item } of rows) {
+    if (item.type === "user_input_request") questions.set(item.requestId, item);
+    else if (item.type === "user_message" && item.messageId.startsWith("async-answer:")) {
+      answerMessages.set(item.messageId, item.text);
+      answerMessageRunIds.set(item.messageId, item.runId);
+    }
+  }
+  for (const item of questions.values()) {
+    if (item.supersededBy === undefined || !questions.has(item.supersededBy)) continue;
+    hiddenItemIds.add(item.id);
+    hiddenMessageIds.add(`async-answer:${item.requestId}`);
+  }
+  for (const item of questions.values()) {
+    // An answer that started a later run stays a message at that run's position, now compact.
+    const messageId = `async-answer:${item.requestId}`;
+    if (
+      item.questionNumber !== undefined &&
+      item.questionAnswer !== undefined &&
+      answerMessageRunIds.has(messageId) &&
+      answerMessageRunIds.get(messageId) !== item.runId
+    )
+      hiddenItemIds.add(item.id);
+  }
+  return { hiddenItemIds, hiddenMessageIds, answerMessages, questions };
 }
 
 export interface TimelineEntriesProjection {
@@ -589,6 +656,33 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   );
   const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
   const planById = new Map((input.plans ?? []).map((plan) => [plan.id, plan] as const));
+  const series = deriveQuestionSeries(input.visibleTurnItems, input.seriesPresentation !== false);
+
+  const questionPresentation = (item: QuestionItem) => {
+    const answerMessage = series.answerMessages.get(`async-answer:${item.requestId}`);
+    if (item.questionAnswer !== undefined) {
+      return answerMessage !== undefined && item.questionNumber !== undefined
+        ? { questionAnswerMessage: answerMessage }
+        : {};
+    }
+    const questionReplaces = (item.supersedes ?? []).flatMap((requestId) => {
+      const old = series.questions.get(requestId);
+      if (old === undefined || old.supersededBy !== item.requestId) return [];
+      const lateAnswer = questionChoice(
+        old,
+        series.answerMessages.get(`async-answer:${old.requestId}`),
+      );
+      return [
+        {
+          requestId,
+          header: old.questions[0]?.header ?? "",
+          ...(old.questionNumber === undefined ? {} : { questionNumber: old.questionNumber }),
+          ...(old.questionAnswer === undefined || lateAnswer === undefined ? {} : { lateAnswer }),
+        },
+      ];
+    });
+    return questionReplaces.length === 0 ? {} : { questionReplaces };
+  };
 
   const resolveAttempt = (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
     if (item.nodeId === null || item.runId === null) return undefined;
@@ -619,6 +713,8 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
+    if (item.type === "user_input_request" && series.hiddenItemIds.has(item.id)) continue;
+    if (item.type === "user_message" && series.hiddenMessageIds.has(item.messageId)) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -763,7 +859,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       id: item.id,
       kind: "work",
       createdAt,
-      entry: projectedWorkEntry(row, input.resolve ?? m),
+      entry: {
+        ...projectedWorkEntry(row, input.resolve ?? m),
+        ...(item.type === "user_input_request" ? questionPresentation(item) : {}),
+      },
       ...attemptMetadata,
     });
 
@@ -999,7 +1098,8 @@ function reuseTimelineEntries(
     !shallow(input.attempts, before.attempts) ||
     !shallow(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
-    input.resolve !== before.resolve
+    input.resolve !== before.resolve ||
+    input.seriesPresentation !== before.seriesPresentation
   ) {
     return null;
   }
@@ -1018,7 +1118,10 @@ function reuseTimelineEntries(
       .slice(before.visibleTurnItems.length)
       .some(
         ({ item }) =>
-          (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
+          (item.type === "user_input_request" &&
+            (item.questionAnswer !== undefined ||
+              item.supersedes !== undefined ||
+              item.supersededBy !== undefined)) ||
           (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
       )
   )
