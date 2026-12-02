@@ -907,22 +907,23 @@ function SeriesCard(props: {
             </View>
           ))}
           {group.open.map((member) => (
-            <View key={questionKey(member)} className="flex-row items-start gap-1.5 py-1.5">
+            <View key={questionKey(member)} className="flex-row items-start gap-1.5">
               {member.question.questionNumber ? (
                 <Pressable
                   accessibilityRole="button"
-                  hitSlop={{ top: 6, bottom: 6, right: 6 }}
+                  hitSlop={{ right: 6 }}
+                  className="py-1.5"
                   onPress={() => props.onOpen(member)}
                 >
                   <QuestionNumberPill number={member.question.questionNumber} />
                 </Pressable>
               ) : null}
               {/* The title column holds the replaced lines, so they sit under the title past the pill. */}
-              <View className="min-w-0 flex-1 gap-0.5">
+              <View className="min-w-0 flex-1 gap-0.5 pb-1.5">
                 <Pressable
                   accessibilityRole="button"
-                  hitSlop={{ top: 6, bottom: 6 }}
-                  className="flex-row items-center justify-between gap-2"
+                  hitSlop={{ bottom: 6 }}
+                  className="flex-row items-center justify-between gap-2 pt-1.5"
                   onPress={() => props.onOpen(member)}
                 >
                   <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-sm text-foreground">

@@ -54,11 +54,14 @@ const startedMillis = (item: QuestionItem) =>
   item.startedAt === null ? 0 : DateTime.toEpochMillis(item.startedAt);
 
 /** A member may join by id alone, so the title is the first one any member of the series carries. */
-export function seriesTitle(item: QuestionItem, members: ReadonlyArray<QuestionItem>): string {
+export function seriesTitle(item: QuestionItem, items: ReadonlyArray<QuestionItem>): string {
+  const seriesId = item.series?.id;
   return (
     item.series?.title ??
-    members.find((member) => member.series?.title !== undefined)?.series?.title ??
-    item.series?.id ??
+    items.find(
+      (candidate) => candidate.series?.id === seriesId && candidate.series?.title !== undefined,
+    )?.series?.title ??
+    seriesId ??
     ""
   );
 }
@@ -171,7 +174,7 @@ export function renderAnswerMessage(input: AnswerMessageInput): string {
     ...(!inSeries
       ? []
       : [
-          `series "${seriesTitle(item, members)}"${
+          `series "${seriesTitle(item, items)}"${
             position < 0 ? "" : ` ${position + 1}/${members.length}`
           }`,
         ]),
