@@ -9768,8 +9768,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const answeredMembers = members.filter((member) =>
             answeredRequestIds.has(member.requestId),
           );
+          // A member may join by id alone; it names the series by the first title a sibling carries.
+          const siblingTitle = members.find((member) => member.series?.title !== undefined)?.series
+            ?.title;
           return {
             ...card,
+            ...(card.series === undefined ||
+            card.series.title !== undefined ||
+            siblingTitle === undefined
+              ? {}
+              : { series: { ...card.series, title: siblingTitle } }),
             ...(nested === undefined ? {} : { replaces: nested }),
             ...(members.length === 0
               ? {}

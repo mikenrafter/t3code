@@ -102,19 +102,25 @@ function pickedAnswers(raw: unknown): ReadonlyArray<string> {
         : [];
 }
 
-/** What a question's answer reads as to its owner: the labels of the options chosen. */
+/**
+ * What a question's answer reads as to its owner: the labels of the options chosen, or the same
+ * placeholder the delivered message uses when none were.
+ */
 export function chosenLabels(item: QuestionItem): string {
   const question = item.questions[0];
   const raw = question === undefined ? undefined : item.questionAnswer?.answers[question.id];
-  return pickedAnswers(raw)
+  const labels = pickedAnswers(raw)
     .map((value) => value.trim())
     .filter((value) => value.length > 0)
     .map(
       (value) =>
         question?.options.find((option) => (option.value ?? option.label) === value)?.label ??
         value,
-    )
-    .join(", ");
+    );
+  if (labels.length > 0) return labels.join(", ");
+  const attachments =
+    question === undefined ? undefined : item.questionAnswer?.attachmentsByQuestionId[question.id];
+  return (attachments?.length ?? 0) > 0 ? "(attachments only)" : "(none)";
 }
 
 function chosenAndNote(input: AnswerMessageInput) {

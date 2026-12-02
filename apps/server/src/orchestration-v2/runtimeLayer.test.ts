@@ -15227,6 +15227,7 @@ const askPilotQuestion = Effect.fnUntraced(function* (
   threadId: ThreadId,
   metadata: Partial<Omit<typeof inboxPilotQuestion, "options">> & {
     readonly urgency?: "blocking" | "waiting" | "default";
+    readonly multiSelect?: boolean;
     readonly series?: { readonly id: string; readonly title?: string; readonly position?: number };
     readonly supersedes?: ReadonlyArray<RuntimeRequestId>;
     readonly options?: ReadonlyArray<{
@@ -15768,6 +15769,68 @@ it.effect("names a titleless series joiner by the title its siblings carry", () 
     assert.include(
       messages.find(({ id }) => id === `async-answer:${joiner.requestId}`)?.text,
       '· series "Release checks" 1/2]',
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: mobile groups an open series by `series.title`; once the titled member is answered the
+// surviving shell card must still carry it, or the heading reverts to the raw id (fix-r2 S5).
+// # catches: copying `series` from the card's own item only, so a titleless joiner keeps no title.
+it.effect("gives an open titleless series member the title its answered sibling carried", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-open-title");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const titled = yield* askPilotQuestion(threadId, {
+      header: "Signing",
+      series: { id: "release", title: "Release checks", position: 1 },
+    });
+    yield* askPilotQuestion(threadId, {
+      header: "Distribution",
+      series: { id: "release", position: 2 },
+    });
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-open-title:respond"),
+      threadId,
+      requestId: titled.requestId,
+      answers: { platform: "Android" },
+    });
+    const cards = (yield* orchestrator.getThreadShell(threadId))?.pendingQuestions ?? [];
+    assert.deepEqual(
+      cards.map(({ questions, series }) => [questions[0]!.header, series]),
+      [["Distribution", { id: "release", title: "Release checks", position: 2 }]],
+    );
+  }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
+);
+
+// why: a late answer with no option chosen must still mark its row answered on mobile (fix-r2 nit 6).
+// # catches: chosenLabels returning "" so `lateAnswer` is dropped and the resolved row stays tappable.
+it.effect("reports a late answer that chose no option instead of leaving the row open", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("series-late-none");
+    yield* createInboxPilotThread(threadId);
+    yield* startInboxPilotRun(threadId);
+    const original = yield* askPilotQuestion(threadId, {
+      id: "qs-x",
+      header: "Three measures",
+      multiSelect: true,
+    });
+    yield* askPilotQuestion(threadId, { id: "qs-y", supersedes: [original.requestId] });
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("series-late-none:late"),
+      threadId,
+      requestId: original.requestId,
+      answers: { "qs-x": [] },
+    });
+    const replaced = (yield* orchestrator.getThreadShell(threadId))?.pendingQuestions?.[0]
+      ?.replaces;
+    assert.deepEqual(
+      replaced?.map(({ requestId, lateAnswer }) => [requestId, lateAnswer]),
+      [[original.requestId, "(none)"]],
     );
   }).pipe(Effect.provide(layerInboxPilotMcp.pipe(Layer.provideMerge(layerInboxPilotRuntime)))),
 );
