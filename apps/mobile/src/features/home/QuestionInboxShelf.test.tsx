@@ -690,6 +690,27 @@ it("titles the sheet with the pill, lists what it replaces and puts the note und
   }
 });
 
+// why: dismissing a series member has no answer to show, so its sheet closes instead of staying
+// open on the "already answered" panel.
+// catches: keeping a series member's sheet open after a successful dismiss.
+it("closes the sheet when a series member is dismissed", async () => {
+  dismiss.mockReset().mockResolvedValue({ _tag: "Success" });
+  const view = mountShelf([
+    seriesFixture("d1", "Q-01", "Pick one", progress(0, 2, 1)),
+    seriesFixture("d2", "Q-02", "Pick two", progress(0, 2, 2)),
+  ]);
+  try {
+    await view.press(/Pick one/);
+    expect(view.host.querySelector("#dismiss")).not.toBeNull();
+    await act(async () => view.host.querySelector<HTMLButtonElement>("#dismiss")!.click());
+    expect(view.host.querySelector("#dismiss")).toBeNull();
+    expect(view.host.textContent).not.toContain("already been answered");
+  } finally {
+    view.unmount();
+    dismiss.mockReset();
+  }
+});
+
 // why: the shelf shows the replaced question and its late answer inside the replacement's card, the
 // late answer in the warning colour (fidelity 3.3).
 // catches: dropping the late-answer line on mobile, the wrong colour, or reopening an answered one.

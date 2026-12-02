@@ -213,6 +213,8 @@ export function AnswerSheet(props: {
     const outcome = responseOutcome(question.requestId, await actions.onDismissUserInput());
     if (outcome === "answered") {
       props.onAnswered();
+      // A dismissed series member leaves no answered view to show, so the sheet closes.
+      props.onClose();
     } else if (outcome === "already-answered") {
       await refreshQuestions(question.environmentId);
       setStatus(outcome);
