@@ -1633,7 +1633,9 @@ export const OrchestrationV2QuestionSeries = Schema.Struct({
 export type OrchestrationV2QuestionSeries = typeof OrchestrationV2QuestionSeries.Type;
 
 /** `Q-01` to `Q-99`, assigned by the server per thread. */
-export const OrchestrationV2QuestionNumber = Schema.String.check(Schema.isPattern(/^Q-\d{2}$/));
+export const OrchestrationV2QuestionNumber = Schema.String.check(
+  Schema.isPattern(/^Q-(0[1-9]|[1-9]\d)$/),
+);
 export type OrchestrationV2QuestionNumber = typeof OrchestrationV2QuestionNumber.Type;
 
 const OrchestrationV2PendingQuestionCardFields = {
@@ -1652,11 +1654,34 @@ const OrchestrationV2PendingQuestionCardFields = {
 export const OrchestrationV2ReplacedQuestionCard = Schema.Struct({
   ...OrchestrationV2PendingQuestionCardFields,
   supersededBy: RuntimeRequestId,
+  /** What the owner chose in a late answer to this question, once one was sent. */
+  lateAnswer: Schema.optional(Schema.String),
 });
 export type OrchestrationV2ReplacedQuestionCard = typeof OrchestrationV2ReplacedQuestionCard.Type;
 
+/**
+ * Where a question's series stands, counted by the server over the thread's questions that are not
+ * superseded. Clients render it as is, so a device that missed an earlier answer still shows the
+ * right progress.
+ */
+export const OrchestrationV2QuestionSeriesProgress = Schema.Struct({
+  answered: NonNegativeInt,
+  total: NonNegativeInt,
+  /** Answered members in series order, for the greyed rows of an expanded series. */
+  answeredMembers: Schema.Array(
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      questionNumber: Schema.optional(OrchestrationV2QuestionNumber),
+      header: Schema.String,
+    }),
+  ),
+});
+export type OrchestrationV2QuestionSeriesProgress =
+  typeof OrchestrationV2QuestionSeriesProgress.Type;
+
 export const OrchestrationV2PendingQuestionCard = Schema.Struct({
   ...OrchestrationV2PendingQuestionCardFields,
+  seriesProgress: Schema.optional(OrchestrationV2QuestionSeriesProgress),
   /** Superseded questions that stay answerable until this question is answered. */
   replaces: Schema.optional(Schema.Array(OrchestrationV2ReplacedQuestionCard)),
 });
@@ -3291,6 +3316,14 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
       OrchestrationV2PendingQuestionCard.mapFields((fields) => ({
         ...fields,
         createdAt: Schema.DateTimeUtcFromString,
+        replaces: Schema.optional(
+          Schema.Array(
+            OrchestrationV2ReplacedQuestionCard.mapFields((replacedFields) => ({
+              ...replacedFields,
+              createdAt: Schema.DateTimeUtcFromString,
+            })),
+          ),
+        ),
       })),
     ),
   ),

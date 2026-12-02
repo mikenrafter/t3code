@@ -21,6 +21,7 @@ import {
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
   OrchestrationV2Subagent,
+  OrchestrationV2QuestionNumber,
   OrchestrationV2ThreadShellJson,
   OrchestrationV2SubagentJson,
   OrchestrationV2ThreadHistoryPage,
@@ -752,5 +753,88 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("question series on the thread shell", () => {
+  const shell = {
+    id: "thread-test",
+    projectId: "project-test",
+    title: "Thread",
+    providerInstanceId: "codex",
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: "thread-test", parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "mobile",
+    latestRunId: null,
+    activeRunId: null,
+    status: "idle",
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+  };
+  const question = { id: "scope", header: "Scope", question: "Which scope?", options: [] };
+  const replacedCard = {
+    requestId: "ask-async:old",
+    questions: [question],
+    kind: "async",
+    questionNumber: "Q-10",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    supersededBy: "ask-async:new",
+  };
+
+  // why: the shell cache stores the JSON form; a Date-typed field left in `replaces` makes the
+  // cache decode fail and drops the whole environment's cached thread list (fix-r1 S3).
+  // catches: remapping pendingQuestions[].createdAt but not replaces[].createdAt.
+  it("round-trips a shell whose open question replaces another through the JSON cache form", () => {
+    const withReplaces = {
+      ...shell,
+      pendingQuestions: [
+        {
+          requestId: "ask-async:new",
+          questions: [question],
+          kind: "async",
+          questionNumber: "Q-11",
+          createdAt: "2026-10-01T00:05:00.000Z",
+          supersedes: ["ask-async:old"],
+          replaces: [replacedCard],
+        },
+      ],
+    };
+    const decoded = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson)(withReplaces);
+    const replaced = decoded.pendingQuestions![0]!.replaces![0]!;
+    expect(DateTime.formatIso(replaced.createdAt)).toBe("2026-10-01T00:00:00.000Z");
+    const encoded = Schema.encodeSync(OrchestrationV2ThreadShellJson)(decoded);
+    expect(encoded.pendingQuestions![0]!.replaces![0]!.createdAt).toBe("2026-10-01T00:00:00.000Z");
+    expect(Schema.decodeSync(OrchestrationV2ThreadShellJson)(encoded)).toEqual(decoded);
+  });
+
+  // why: the server assigns Q-01..Q-99, so Q-00 is never valid wire data (fix-r1 nit).
+  // catches: the pattern /^Q-\d{2}$/ accepting Q-00.
+  it.each([
+    ["Q-00", false],
+    ["Q-01", true],
+    ["Q-09", true],
+    ["Q-10", true],
+    ["Q-99", true],
+    ["Q-100", false],
+    ["Q-1", false],
+  ])("question number %s is valid: %s", (value, valid) => {
+    expect(Schema.is(OrchestrationV2QuestionNumber)(value)).toBe(valid);
   });
 });
