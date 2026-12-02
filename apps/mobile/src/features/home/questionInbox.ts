@@ -13,6 +13,8 @@ import * as DateTime from "effect/DateTime";
 
 export type MobileInboxQuestion = OrchestrationV2PendingQuestion & {
   readonly secret?: true;
+  /** Set on a superseded question opened from under its replacement, to deliver a late answer. */
+  readonly supersededBy?: RuntimeRequestId;
 };
 
 export function inboxQuestionsForThread(thread: EnvironmentThreadShell): MobileInboxQuestion[] {
@@ -96,4 +98,113 @@ export function questionContextLine(
     if (text !== "") return text.slice(text.lastIndexOf("\n") + 1).trim();
   }
   return null;
+}
+
+export type QuestionUrgency = "blocking" | "waiting" | "default";
+
+export function questionUrgency(
+  question: Pick<OrchestrationV2PendingQuestion, "kind" | "urgency">,
+): QuestionUrgency {
+  return question.kind === "blocking" ? "blocking" : (question.urgency ?? "waiting");
+}
+
+const URGENCY_RANK: Record<QuestionUrgency, number> = { blocking: 0, waiting: 1, default: 2 };
+
+export interface SeriesGroup<Entry> {
+  readonly key: string;
+  readonly title: string;
+  /** Members still open, in series order. */
+  readonly open: ReadonlyArray<Entry>;
+  readonly total: number;
+  readonly answered: number;
+  readonly urgency: QuestionUrgency;
+}
+
+export type ShelfItem<Entry> =
+  | { readonly type: "entry"; readonly entry: Entry }
+  | { readonly type: "series"; readonly group: SeriesGroup<Entry> };
+
+type SeriesEntry = {
+  readonly question: Pick<
+    OrchestrationV2PendingQuestion,
+    "environmentId" | "threadId" | "kind" | "urgency" | "series" | "createdAt"
+  >;
+};
+
+export function seriesKey({ question }: SeriesEntry): string | null {
+  return question.series === undefined
+    ? null
+    : JSON.stringify([question.environmentId, question.threadId, question.series.id]);
+}
+
+/** Position first, members without one last, then creation time. */
+export function compareSeriesMembers(left: SeriesEntry, right: SeriesEntry): number {
+  return (
+    (left.question.series?.position ?? Number.POSITIVE_INFINITY) -
+      (right.question.series?.position ?? Number.POSITIVE_INFINITY) ||
+    DateTime.toEpochMillis(left.question.createdAt) -
+      DateTime.toEpochMillis(right.question.createdAt)
+  );
+}
+
+/**
+ * Questions of one series become one shelf item, placed where the series' first listed member sits.
+ * A series with a single member stays an ordinary row. `isAnswered` marks members this device has
+ * answered, which stay in `total` and `answered` until the server drops them.
+ */
+export function groupInboxSeries<Entry extends SeriesEntry>(
+  entries: ReadonlyArray<Entry>,
+  isAnswered: (entry: Entry) => boolean,
+): ShelfItem<Entry>[] {
+  const members = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    const key = seriesKey(entry);
+    if (key !== null) members.set(key, [...(members.get(key) ?? []), entry]);
+  }
+  const placed = new Set<string>();
+  const items: ShelfItem<Entry>[] = [];
+  for (const entry of entries) {
+    if (isAnswered(entry)) continue;
+    const key = seriesKey(entry);
+    const all = key === null ? undefined : members.get(key);
+    if (key === null || all === undefined || all.length < 2) {
+      items.push({ type: "entry", entry });
+      continue;
+    }
+    if (placed.has(key)) continue;
+    placed.add(key);
+    const open = all.filter((member) => !isAnswered(member)).toSorted(compareSeriesMembers);
+    items.push({
+      type: "series",
+      group: {
+        key,
+        title: entry.question.series?.title ?? entry.question.series?.id ?? "",
+        open,
+        total: all.length,
+        answered: all.length - open.length,
+        urgency: open
+          .map((member) => questionUrgency(member.question))
+          .reduce((best, urgency) => (URGENCY_RANK[urgency] < URGENCY_RANK[best] ? urgency : best)),
+      },
+    });
+  }
+  return items;
+}
+
+/** The note rides in the structured answer of the first question: `{ answers, note }`. */
+export function answersWithNote(
+  answers: ProviderUserInputAnswers,
+  questionId: string | undefined,
+  note: string,
+): ProviderUserInputAnswers {
+  const text = note.trim();
+  if (text === "" || questionId === undefined || !(questionId in answers)) return answers;
+  const chosen = answers[questionId];
+  return {
+    ...answers,
+    [questionId]: {
+      answers: Array.isArray(chosen) ? chosen : [String(chosen ?? "")],
+      note: text,
+    },
+  };
 }

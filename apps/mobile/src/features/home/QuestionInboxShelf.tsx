@@ -30,7 +30,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -49,7 +49,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { PendingUserInputCard } from "../threads/PendingUserInputCard";
 import { useThreadVisibleTurnItems } from "../../state/use-thread-detail";
-import { answerInboxQuestion, questionContextLine, type MobileInboxQuestion } from "./questionInbox";
+import {
+  answerInboxQuestion,
+  answersWithNote,
+  groupInboxSeries,
+  questionContextLine,
+  type MobileInboxQuestion,
+  type SeriesGroup,
+} from "./questionInbox";
 import { QuestionUrgencyBadge } from "../threads/QuestionUrgencyBadge";
 import { ThreadSwipeable } from "./thread-swipe-actions";
 
@@ -65,6 +72,19 @@ const AnswerSheetKeyboardView = androidAnswerSheet
   ? KeyboardAvoidingView
   : NativeKeyboardAvoidingView;
 const AnswerSheetContent = androidAnswerSheet ? ScrollView : View;
+
+/** Superseded questions ride inside their replacement and stay answerable from there. */
+function replacedEntries(entry: ShelfEntry): ShelfEntry[] {
+  return (entry.question.replaces ?? []).map((replaced) => ({
+    thread: entry.thread,
+    question: {
+      ...replaced,
+      environmentId: entry.question.environmentId,
+      threadId: entry.question.threadId,
+      threadTitle: entry.question.threadTitle,
+    },
+  }));
+}
 
 function questionKey({ question }: ShelfEntry): string {
   return JSON.stringify([question.environmentId, question.threadId, question.requestId]);
@@ -111,9 +131,19 @@ export function AnswerSheet(props: {
   readonly onAnswered: () => void;
   readonly onStale: () => void;
   readonly onOpenThread: () => void;
+  /** The note being typed. The shelf owns it so a replacement question keeps the draft. */
+  readonly note?: string;
+  readonly onNoteChange?: (note: string) => void;
+  /** Says the question this sheet was opened for was replaced while the owner answered. */
+  readonly banner?: string | null;
+  /** `Series title · question 2 of 5` */
+  readonly seriesLabel?: string | null;
 }) {
   const gt = useGT();
   const { question, thread } = props.entry;
+  const [localNote, setLocalNote] = useState("");
+  const note = props.note ?? localNote;
+  const changeNote = props.onNoteChange ?? setLocalNote;
   const [status, setStatus] = useState<"failed" | "dismiss-failed" | "already-answered" | null>(
     null,
   );
@@ -152,7 +182,9 @@ export function AnswerSheet(props: {
     if (answers === null) return;
     const outcome = await answerInboxQuestion(
       question,
-      answers,
+      question.kind === "async"
+        ? answersWithNote(answers, question.questions[0]?.id, note)
+        : answers,
       async (target) =>
         responseOutcome(question.requestId, await actions.onSubmitUserInput(target)),
       refreshQuestions,
@@ -209,10 +241,39 @@ export function AnswerSheet(props: {
                 {relativeTime(DateTime.formatIso(question.createdAt), Date.parse(props.now))}
               </Text>
             </View>
+            {!resolved && props.seriesLabel ? (
+              <Text className="font-sans text-xs text-foreground-muted">
+                {question.questionNumber ? `${question.questionNumber} · ` : ""}
+                {props.seriesLabel}
+              </Text>
+            ) : null}
+            {!resolved && props.banner ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                className="rounded-xl bg-warning-surface px-3 py-2 font-sans text-xs text-warning-foreground"
+              >
+                {props.banner}
+              </Text>
+            ) : null}
+            {!resolved && question.supersededBy !== undefined ? (
+              <Text className="font-sans text-xs text-foreground-muted">
+                {gt("Replaced by a newer question. Your answer is still delivered to the agent.")}
+              </Text>
+            ) : null}
             {!resolved && contextLine ? (
               <Text numberOfLines={2} className="font-sans text-xs italic text-foreground-muted">
                 {contextLine}
               </Text>
+            ) : null}
+            {!resolved && question.kind === "async" ? (
+              <AppTextInput
+                value={note}
+                onChangeText={changeNote}
+                placeholder={gt("Note (optional)")}
+                accessibilityLabel={gt("Note (optional)")}
+                multiline
+                className="min-h-10 rounded-xl border border-border px-3 py-2 font-sans text-sm text-foreground"
+              />
             ) : null}
             {resolved ? (
               <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-foreground">
@@ -274,6 +335,13 @@ export function QuestionInboxShelf(props: {
 }) {
   const gt = useGT();
   const [selected, setSelected] = useState<ShelfEntry | null>(null);
+  const [note, setNote] = useState("");
+  const [banner, setBanner] = useState<string | null>(null);
+  const [expandedSeries, setExpandedSeries] = useState<ReadonlySet<string>>(() => new Set());
+  const [afterAnswer, setAfterAnswer] = useState<{
+    readonly group: SeriesGroup<ShelfEntry>;
+    readonly next: ShelfEntry;
+  } | null>(null);
   const [answeredKeys, setAnsweredKeys] = useState<ReadonlySet<string>>(() => new Set());
   const acceptingKeys = useRef(new Set<string>());
   const { width } = useWindowDimensions();
@@ -288,10 +356,42 @@ export function QuestionInboxShelf(props: {
     reportFailure: false,
   });
   const entries = props.entries.filter((entry) => !answeredKeys.has(questionKey(entry)));
+  const items = groupInboxSeries(props.entries, (entry) => answeredKeys.has(questionKey(entry)));
   const currentEntry = selected
-    ? props.entries.find((entry) => questionKey(entry) === questionKey(selected))
+    ? props.entries
+        .flatMap((entry) => [entry, ...replacedEntries(entry)])
+        .find((entry) => questionKey(entry) === questionKey(selected))
     : undefined;
-  const close = () => setSelected(null);
+  // A superseded question's replacement takes over the open sheet and keeps the typed note.
+  const replacement =
+    selected && !currentEntry
+      ? props.entries.find(
+          (entry) =>
+            entry.question.supersedes?.includes(selected.question.requestId) === true ||
+            entry.question.replaces?.some(
+              (replaced) => replaced.requestId === selected.question.requestId,
+            ) === true,
+        )
+      : undefined;
+  if (selected && replacement) {
+    setBanner(
+      gt("{from} was replaced by {to} while you were answering. Your note is kept below.", {
+        from: selected.question.questionNumber ?? selected.question.questions[0]?.header ?? "",
+        to: replacement.question.questionNumber ?? replacement.question.questions[0]?.header ?? "",
+      }),
+    );
+    setSelected(replacement);
+  }
+  const close = () => {
+    setSelected(null);
+    setNote("");
+    setBanner(null);
+  };
+  const open = (entry: ShelfEntry) => {
+    setNote("");
+    setBanner(null);
+    setSelected(entry);
+  };
   const hide = (entry: ShelfEntry) =>
     setAnsweredKeys((previous) => new Set([...previous, questionKey(entry)]));
   const acceptDefault = useStableCallback(async (key: string) => {
@@ -335,8 +435,14 @@ export function QuestionInboxShelf(props: {
     const entry = entries.find((candidate) => questionKey(candidate) === key);
     if (!entry || acceptingKeys.current.has(key)) return;
     if (entry.openInThread) props.onOpenThread(entry.thread, entry.question);
-    else setSelected(entry);
+    else open(entry);
   });
+  const toggleSeries = (key: string) =>
+    setExpandedSeries((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const acceptLabel = gt("Accept default");
   const jumpLabel = gt("Jump to thread");
   const releaseLabel = gt("Release to accept default");
@@ -351,7 +457,21 @@ export function QuestionInboxShelf(props: {
           <Text className="px-3 pt-1 font-sans text-sm font-bold text-foreground">
             {gt("Needs you ({count})", { count: String(entries.length) })}
           </Text>
-          {entries.map((entry) => {
+          {items.map((item) => {
+            if (item.type === "series") {
+              return (
+                <SeriesCard
+                  key={item.group.key}
+                  group={item.group}
+                  expanded={expandedSeries.has(item.group.key)}
+                  environmentLabel={props.environmentLabel}
+                  onToggle={() => toggleSeries(item.group.key)}
+                  onOpen={(entry) => openAnswerSheet(questionKey(entry))}
+                  onOpenReplaced={(replaced) => open(replaced)}
+                />
+              );
+            }
+            const entry = item.entry;
             const { question, thread } = entry;
             const project = props.projectByKey.get(
               scopedProjectKey(thread.environmentId, thread.projectId),
@@ -430,6 +550,7 @@ export function QuestionInboxShelf(props: {
                         numberOfLines={2}
                         className="font-sans text-base font-medium text-foreground"
                       >
+                        {question.questionNumber ? `${question.questionNumber} · ` : ""}
                         {question.questions[0]?.question}
                       </Text>
                       {more > 0 ? (
@@ -440,6 +561,7 @@ export function QuestionInboxShelf(props: {
                       <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
                         {question.threadTitle} · {props.environmentLabel(thread)}
                       </Text>
+                      <ReplacedLines entry={entry} onOpen={open} />
                     </View>
                     <View className="items-end gap-1">
                       <QuestionUrgencyBadge question={question} />
@@ -461,11 +583,21 @@ export function QuestionInboxShelf(props: {
           now={props.now}
           isOpenRequest={currentEntry !== undefined}
           onClose={close}
+          note={note}
+          onNoteChange={setNote}
+          banner={banner}
+          seriesLabel={seriesLabelFor(selected, items)}
           onAnswered={() => {
-            hide(selected);
-            setSelected((current) =>
-              current && questionKey(current) === questionKey(selected) ? null : current,
-            );
+            const answered = selected;
+            hide(answered);
+            const group = items.find(
+              (item): item is Extract<typeof item, { type: "series" }> =>
+                item.type === "series" &&
+                item.group.open.some((member) => questionKey(member) === questionKey(answered)),
+            )?.group;
+            const next = group?.open.find((member) => questionKey(member) !== questionKey(answered));
+            close();
+            if (group && next) setAfterAnswer({ group, next });
           }}
           onStale={() => hide(selected)}
           onOpenThread={() => {
@@ -475,6 +607,174 @@ export function QuestionInboxShelf(props: {
           }}
         />
       ) : null}
+      {afterAnswer ? (
+        <SeriesAnsweredSheet
+          title={afterAnswer.group.title}
+          left={afterAnswer.group.open.length - 1}
+          next={afterAnswer.next}
+          onDone={() => setAfterAnswer(null)}
+          onNext={() => {
+            const { next } = afterAnswer;
+            setAfterAnswer(null);
+            open(next);
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+function seriesLabelFor(selected: ShelfEntry, items: ReturnType<typeof groupInboxSeries<ShelfEntry>>) {
+  const group = items.find(
+    (item): item is Extract<typeof item, { type: "series" }> =>
+      item.type === "series" &&
+      item.group.open.some((member) => questionKey(member) === questionKey(selected)),
+  )?.group;
+  if (!group) return null;
+  const position =
+    group.answered +
+    group.open.findIndex((member) => questionKey(member) === questionKey(selected)) +
+    1;
+  return `${group.title} · question ${position} of ${group.total}`;
+}
+
+/** What the owner sees after answering a series question: how many are left, and the next one. */
+function SeriesAnsweredSheet(props: {
+  readonly title: string;
+  readonly left: number;
+  readonly next: ShelfEntry;
+  readonly onDone: () => void;
+  readonly onNext: () => void;
+}) {
+  const gt = useGT();
+  const sheetBottomInset = useSheetContentBottomInset();
+  const { question } = props.next;
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={props.onDone}>
+      <View className="flex-1 justify-end">
+        <Pressable
+          className="absolute inset-0 bg-black/50"
+          accessibilityLabel={gt("Close")}
+          onPress={props.onDone}
+        />
+        <View
+          className="gap-3 rounded-t-3xl bg-card px-4 pt-4"
+          style={{ paddingBottom: sheetBottomInset + 20 }}
+        >
+          <View className="h-1 w-8 self-center rounded-full bg-border" />
+          <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-foreground">
+            {gt("Answer sent · {count} left in {title}", {
+              count: String(props.left),
+              title: props.title,
+            })}
+          </Text>
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <Button label={gt("Done")} tone="secondary" onPress={props.onDone} />
+            </View>
+            <View className="flex-1">
+              <Button
+                label={gt("Next: {number} →", {
+                  number: question.questionNumber ?? question.questions[0]?.header ?? "",
+                })}
+                onPress={props.onNext}
+              />
+            </View>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** `replaces Q-10 ~~Header~~` under the question that took its place. Tap to send a late answer. */
+function ReplacedLines(props: {
+  readonly entry: ShelfEntry;
+  readonly onOpen: (replaced: ShelfEntry) => void;
+}) {
+  const gt = useGT();
+  const replaced = replacedEntries(props.entry);
+  if (replaced.length === 0) return null;
+  return (
+    <View className="gap-0.5">
+      {replaced.map((old) => (
+        <Pressable
+          key={old.question.requestId}
+          accessibilityRole="button"
+          accessibilityLabel={gt("Answer replaced question {number}", {
+            number: old.question.questionNumber ?? old.question.questions[0]?.header ?? "",
+          })}
+          onPress={() => props.onOpen(old)}
+        >
+          <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
+            {gt("replaces")} {old.question.questionNumber ?? ""}{" "}
+            <Text className="line-through">{old.question.questions[0]?.header}</Text>
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/** One shelf row for a whole series: title, how many are answered, and the most urgent badge. */
+function SeriesCard(props: {
+  readonly group: SeriesGroup<ShelfEntry>;
+  readonly expanded: boolean;
+  readonly environmentLabel: (thread: EnvironmentThreadShell) => string;
+  readonly onToggle: () => void;
+  readonly onOpen: (entry: ShelfEntry) => void;
+  readonly onOpenReplaced: (replaced: ShelfEntry) => void;
+}) {
+  const gt = useGT();
+  const { group } = props;
+  const first = group.open[0]!;
+  const fraction = group.total === 0 ? 0 : (group.answered / group.total) * 100;
+  return (
+    <View className="overflow-hidden rounded-[20px] bg-card">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        className="flex-row items-start gap-2 px-3 py-2.5"
+        onPress={props.onToggle}
+      >
+        <View className="min-w-0 flex-1 gap-1">
+          <Text numberOfLines={2} className="font-sans text-base font-medium text-foreground">
+            {props.expanded ? "▾ " : "▸ "}
+            {group.title}
+          </Text>
+          <Text numberOfLines={1} className="font-sans text-xs text-foreground-muted">
+            {gt("{answered} of {total} answered", {
+              answered: String(group.answered),
+              total: String(group.total),
+            })}{" "}
+            · {first.question.threadTitle} · {props.environmentLabel(first.thread)}
+          </Text>
+        </View>
+        <QuestionUrgencyBadge question={{ kind: "async", urgency: group.urgency }} />
+      </Pressable>
+      {props.expanded ? (
+        <View className="gap-1 px-3 pb-3">
+          <View className="h-1 overflow-hidden rounded-full bg-border">
+            <View className="h-1 bg-foreground" style={{ width: `${Math.round(fraction)}%` }} />
+          </View>
+          {group.open.map((member) => (
+            <View key={questionKey(member)} className="gap-0.5">
+              <Pressable
+                accessibilityRole="button"
+                className="flex-row items-center justify-between gap-2 py-1.5"
+                onPress={() => props.onOpen(member)}
+              >
+                <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-sm text-foreground">
+                  {member.question.questionNumber ? `${member.question.questionNumber} ` : ""}
+                  {member.question.questions[0]?.question}
+                </Text>
+                <QuestionUrgencyBadge question={member.question} />
+              </Pressable>
+              <ReplacedLines entry={member} onOpen={props.onOpenReplaced} />
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 }

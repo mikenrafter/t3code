@@ -1,3 +1,4 @@
+import { compactAnswerLabel, parseAnswerMessage } from "@t3tools/shared/questionAnswerMessage";
 import {
   isAsyncQuestionRequestId,
   type OrchestrationV2WorkQueue,
@@ -1758,6 +1759,65 @@ function OpenSenderThreadButton(props: {
 }
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+/** A numbered answer as one line; it opens to the exact text the agent received. */
+function ThreadAnswerMessageRow(props: {
+  readonly text: string;
+  readonly label: string;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly bubbleColor: ColorValue;
+  readonly bubbleMaxWidth: number | "85%";
+  readonly iconSubtleColor: ColorValue;
+}) {
+  const gt = useGT();
+  return (
+    <View className="mb-2 items-end">
+      <View
+        className="min-w-0 rounded-[20px]"
+        style={{
+          backgroundColor: props.bubbleColor,
+          maxWidth: props.bubbleMaxWidth,
+          ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={props.label}
+          accessibilityHint={
+            props.expanded
+              ? gt("Double tap to hide the text sent to the agent.")
+              : gt("Double tap to show the text sent to the agent.")
+          }
+          accessibilityState={{ expanded: props.expanded }}
+          hitSlop={4}
+          className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+          onPress={() => {
+            void Haptics.selectionAsync();
+            props.onToggle();
+          }}
+        >
+          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+            ✓ {props.label}
+          </Text>
+          <ThreadDisclosureChevron
+            expanded={props.expanded}
+            collapsedDirection="down"
+            size={11}
+            tintColor={props.iconSubtleColor}
+          />
+        </Pressable>
+        {props.expanded ? (
+          <View className="px-3.5 pb-2.5">
+            <Text selectable className="text-xs text-user-bubble-foreground-muted">
+              {props.text}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
   readonly text: string;
@@ -2395,6 +2455,24 @@ function renderFeedEntry(
           icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
           active={active}
+        />
+      );
+    }
+    const answerMessage =
+      isUser && props.pendingQuestions !== undefined && message.id.startsWith("async-answer:")
+        ? parseAnswerMessage(message.text)
+        : null;
+    if (answerMessage !== null) {
+      const rowId = `answer:${message.id}`;
+      return (
+        <ThreadAnswerMessageRow
+          text={message.text}
+          label={compactAnswerLabel(answerMessage)}
+          expanded={props.expandedWorkRows[rowId] ?? false}
+          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+          bubbleColor={userBubbleColor}
+          bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+          iconSubtleColor={iconSubtleColor}
         />
       );
     }
