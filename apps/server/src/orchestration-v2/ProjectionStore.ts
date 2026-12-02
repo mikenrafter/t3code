@@ -9734,7 +9734,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           )
             continue;
           seen.add(request.id);
-          nest(cardFor(request, item), item.supersededBy, chosenLabels(item));
+          nest(
+            cardFor(request, item),
+            item.supersededBy,
+            item.questionAnswer === undefined ? undefined : chosenLabels(item),
+          );
         }
 
         const seriesRows = yield* readSeriesRows(
