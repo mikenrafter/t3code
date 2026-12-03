@@ -1,6 +1,6 @@
 import { useTrackThreadQuestions } from "./useThreadQuestionBackBadge";
 import { ComposerPendingQuestions } from "./ComposerPendingQuestions";
-import type { OffscreenThreadQuestion } from "./ThreadPendingQuestions";
+import type { OffscreenThreadQuestion } from "./PendingQuestionSheet";
 import { WORK_QUEUE_BANNER_INSET } from "./ThreadWorkQueueBanner";
 import { inboxQuestionsForThread, inboxQuestionTarget } from "../home/questionInbox";
 import { AnswerSheet } from "../home/QuestionInboxShelf";
@@ -349,12 +349,25 @@ export interface ThreadDetailScreenProps {
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
-// A child, so focus and app state changes do not re-render the thread body.
-// The native stack keeps covered screens mounted, so gate on focus too.
-function ThreadStreamHaptics(props: { readonly threadRef: ScopedThreadRef | null }) {
+const noOffscreenQuestions: readonly OffscreenThreadQuestion[] = [];
+
+// Kept in a child so focus and app state changes do not re-render the thread body.
+function ThreadDetailTracking(props: {
+  readonly detailRef: ScopedThreadRef | null;
+  readonly questionThread: ScopedThreadRef;
+  readonly trackQuestions: boolean;
+  readonly pendingQuestions: ReturnType<typeof inboxQuestionsForThread> | undefined;
+}) {
   const screenIsFocused = useIsFocused();
   const appIsActive = useAppActive();
-  useAtomMount(threadStreamHaptics(screenIsFocused && appIsActive ? props.threadRef : null));
+  const isViewingThread = screenIsFocused && appIsActive;
+  useAtomMount(threadStreamHaptics(isViewingThread ? props.detailRef : null));
+  useTrackThreadQuestions(
+    props.trackQuestions,
+    isViewingThread,
+    props.questionThread,
+    props.pendingQuestions,
+  );
   return null;
 }
 
@@ -1346,32 +1359,7 @@ function ThreadDetailBody(
     () => (questionInboxEnabled ? inboxQuestionsForThread(props.selectedThread) : undefined),
     [questionInboxEnabled, props.selectedThread],
   );
-  const questionThreadFocused = useIsFocused();
-  useTrackThreadQuestions(
-    usePhoneQuestionInbox,
-    questionThreadFocused && showContent && !props.draftMode,
-    { environmentId: props.environmentId, threadId: props.selectedThread.id },
-    pendingQuestions,
-  );
-  const [offscreen, setOffscreen] = useState<{
-    readonly threadKey: string;
-    readonly questions: readonly OffscreenThreadQuestion[];
-  }>();
-  const onOffscreenQuestionsChange = useCallback(
-    (questions: readonly OffscreenThreadQuestion[]) => {
-      setOffscreen((previous) =>
-        previous?.threadKey === selectedThreadKey &&
-        previous.questions.length === questions.length &&
-        previous.questions.every(
-          (entry, index) =>
-            entry.question === questions[index]?.question && entry.side === questions[index]?.side,
-        )
-          ? previous
-          : { threadKey: selectedThreadKey, questions },
-      );
-    },
-    [selectedThreadKey],
-  );
+  const [offscreenQuestions, setOffscreenQuestions] = useState(noOffscreenQuestions);
   const jumpToPendingQuestion = (question: ReturnType<typeof inboxQuestionsForThread>[number]) =>
     requestThreadQuestionJump(selectedThreadKey, inboxQuestionTarget(question));
   const contentMaxWidth =
@@ -1651,7 +1639,12 @@ function ThreadDetailBody(
           }}
         />
       ) : null}
-      <ThreadStreamHaptics threadRef={props.selectedThreadDetailRef} />
+      <ThreadDetailTracking
+        detailRef={props.selectedThreadDetailRef}
+        questionThread={{ environmentId: props.environmentId, threadId: props.selectedThread.id }}
+        trackQuestions={usePhoneQuestionInbox && showContent && !props.draftMode}
+        pendingQuestions={pendingQuestions}
+      />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
@@ -1698,7 +1691,7 @@ function ThreadDetailBody(
                   }
                   pendingQuestions={pendingQuestions}
                   onOffscreenQuestionsChange={
-                    composerQuestionBanner ? onOffscreenQuestionsChange : undefined
+                    composerQuestionBanner ? setOffscreenQuestions : undefined
                   }
                   onJumpToQuestion={jumpToPendingQuestion}
                   toolCallVisibility={toolCallVisibility}
@@ -1883,15 +1876,11 @@ function ThreadDetailBody(
                         questionBannerHeight.set(event.nativeEvent.layout.height)
                       }
                     >
-                      {offscreen?.threadKey === selectedThreadKey &&
-                      offscreen.questions.length > 0 ? (
-                        <ComposerPendingQuestions
-                          key={selectedThreadKey}
-                          questions={offscreen.questions}
-                          keyboardVisible={isKeyboardVisible && keyboardStickyEnabled}
-                          onJump={jumpToPendingQuestion}
-                        />
-                      ) : null}
+                      <ComposerPendingQuestions
+                        questions={offscreenQuestions}
+                        keyboardVisible={isKeyboardVisible && keyboardStickyEnabled}
+                        onJump={jumpToPendingQuestion}
+                      />
                     </View>
                   ) : null}
                   <ComposerPanels

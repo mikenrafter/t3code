@@ -38,10 +38,8 @@ export function ThreadHeader(props: {
   const { panes } = useWorkspacePaneState();
   const deviceType = useDeviceType();
   const badge = useThreadQuestionBackBadge(
-    props.questionInboxThread !== undefined &&
-      layout.variant === "compact" &&
-      deviceType === "phone",
     props.questionInboxThread,
+    layout.variant === "compact" && deviceType === "phone",
   );
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);

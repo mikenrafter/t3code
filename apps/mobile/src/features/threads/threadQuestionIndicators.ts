@@ -1,7 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { questionUrgency } from "../home/questionInbox";
-import type { OffscreenThreadQuestion } from "./ThreadPendingQuestions";
+import type { OffscreenThreadQuestion } from "./PendingQuestionSheet";
 
 type QuestionThread = {
   readonly environmentId: EnvironmentId;

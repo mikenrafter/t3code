@@ -4,7 +4,20 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-import { ThreadPendingQuestions, type OffscreenThreadQuestion } from "./ThreadPendingQuestions";
+import { ComposerPendingQuestions } from "./ComposerPendingQuestions";
+import type { OffscreenThreadQuestion } from "./PendingQuestionSheet";
+
+vi.mock("./composerGestures/ComposerGestureTarget", () => ({
+  useComposerGestureControls: () => null,
+}));
+vi.mock("react-native-reanimated", () => ({
+  default: { View: ({ children }: { children: ReactNode }) => <div>{children}</div> },
+  runOnJS: (callback: unknown) => callback,
+  useAnimatedReaction: () => {},
+  useAnimatedStyle: (read: () => unknown) => read(),
+  useDerivedValue: (read: () => unknown) => ({ get: read }),
+  withTiming: (value: number) => value,
+}));
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -12,13 +25,15 @@ vi.mock("react-native", () => ({
   Pressable: ({
     accessibilityLabel,
     children,
+    disabled,
     onPress,
   }: {
     accessibilityLabel?: string;
     children: ReactNode;
+    disabled?: boolean;
     onPress: () => void;
   }) => (
-    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
+    <button type="button" aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
       {children}
     </button>
   ),
@@ -70,14 +85,18 @@ it("collapses the question card to a count while keeping its jump sheet actionab
   const render = (variant: "card" | "square") =>
     act(() =>
       root.render(
-        <ThreadPendingQuestions questions={[entry, second]} variant={variant} onJump={onJump} />,
+        <ComposerPendingQuestions
+          questions={[entry, second]}
+          keyboardVisible={variant === "square"}
+          onJump={onJump}
+        />,
       ),
     );
 
   render("card");
   const cardText = container.querySelector("button")?.textContent;
   render("square");
-  const square = container.querySelector("button");
+  const square = container.querySelector<HTMLButtonElement>("button:not(:disabled)");
   const compact = { accessibleName: square?.getAttribute("aria-label"), text: square?.textContent };
   act(() => square?.click());
   const row = container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')[1];

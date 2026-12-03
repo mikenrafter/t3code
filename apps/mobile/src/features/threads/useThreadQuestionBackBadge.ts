@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent } from "react";
 
-import { scopedThreadKey } from "../../lib/scopedEntities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -67,35 +66,21 @@ export function useTrackThreadQuestions(
   const liveShells = useAtomValue(active ? liveShellsAtom : disabledAtom);
   const hydrated = preferences !== null && AsyncResult.isSuccess(preferences);
   const seen = hydrated ? (preferences.value.seenQuestionRequests ?? emptySeen) : emptySeen;
-  const entry = useRef<{ readonly key: string; readonly markedLive: boolean } | null>(null);
   const reconcile = useEffectEvent(
     (
-      active: boolean,
-      hydrated: boolean,
-      liveShells: Atom.Type<typeof liveShellsAtom> | null,
-      environmentId: EnvironmentId,
-      threadId: ThreadId,
-      cachedQuestions: readonly MobileInboxQuestion[] | undefined,
+      shells: Atom.Type<typeof liveShellsAtom>,
+      selectedThread: ThreadRef,
+      fallbackQuestions: readonly MobileInboxQuestion[] | undefined,
     ) => {
-      if (!active) {
-        entry.current = null;
-        return;
-      }
-      if (!hydrated || liveShells === null) return;
-
-      const thread = { environmentId, threadId };
-      const key = scopedThreadKey(environmentId, threadId);
-      const liveHost = liveShells.find((shell) => shell.environmentId === environmentId);
-      const hostIsLive = liveHost !== undefined;
-      const previous = entry.current;
-      const markEntry = previous?.key !== key || (!previous.markedLive && hostIsLive);
-      if (markEntry) entry.current = { key, markedLive: hostIsLive };
-
+      const { environmentId, threadId } = selectedThread;
+      const liveHost = shells.find((shell) => shell.environmentId === environmentId);
       const liveThread = liveHost?.threads.find((row) => row.id === threadId);
       const openQuestions = liveThread
         ? shellQuestionRefs(environmentId, liveThread)
-        : (cachedQuestions ?? []);
-      const prune = liveShells.flatMap(({ environmentId, threads }) =>
+        : liveHost
+          ? []
+          : (fallbackQuestions ?? []);
+      const prune = shells.flatMap(({ environmentId, threads }) =>
         seen[environmentId]?.length
           ? [
               {
@@ -110,7 +95,7 @@ export function useTrackThreadQuestions(
         for (const { environmentId, questions } of prune) {
           next = pruneSeenQuestionRequests(next, environmentId, questions);
         }
-        return markEntry ? markThreadQuestionsSeen(next, thread, openQuestions) : next;
+        return markThreadQuestionsSeen(next, selectedThread, openQuestions);
       };
       if (update(seen) !== seen) {
         void save({
@@ -121,18 +106,25 @@ export function useTrackThreadQuestions(
       }
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records focused route entries and reconciles persisted ids against live host snapshots
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records questions shown in the focused thread and prunes persisted ids against live host snapshots
   useEffect(() => {
-    reconcile(active, hydrated, liveShells, thread.environmentId, thread.threadId, cachedQuestions);
-  }, [active, hydrated, liveShells, thread.environmentId, thread.threadId, cachedQuestions]);
+    if (hydrated && liveShells !== null) {
+      reconcile(
+        liveShells,
+        { environmentId: thread.environmentId, threadId: thread.threadId },
+        cachedQuestions,
+      );
+    }
+  }, [hydrated, liveShells, thread.environmentId, thread.threadId, cachedQuestions]);
 }
 
-export function useThreadQuestionBackBadge(enabled: boolean, thread: ThreadRef | undefined) {
-  const preferences = useAtomValue(enabled ? mobilePreferencesAtom : disabledAtom);
-  const openQuestions = useAtomValue(enabled ? inboxQuestionsAtom : disabledAtom);
+export function useThreadQuestionBackBadge(thread: ThreadRef | undefined, phone: boolean) {
+  const enabled = thread !== undefined;
+  const preferences = useAtomValue(enabled && phone ? mobilePreferencesAtom : disabledAtom);
+  const openQuestions = useAtomValue(enabled && phone ? inboxQuestionsAtom : disabledAtom);
   const hydrated = preferences !== null && AsyncResult.isSuccess(preferences);
   const seen = hydrated ? (preferences.value.seenQuestionRequests ?? emptySeen) : emptySeen;
   return thread && hydrated && openQuestions !== null
-    ? getQuestionBackBadge({ enabled, phone: enabled, currentThread: thread, seen, openQuestions })
+    ? getQuestionBackBadge({ enabled, phone, currentThread: thread, seen, openQuestions })
     : null;
 }

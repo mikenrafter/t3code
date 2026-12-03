@@ -81,7 +81,9 @@ export function AppBar(props: AppBarProps) {
   );
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
   const backBadge = layout.usesSplitView ? undefined : props.backBadge;
-  const badgedBack = backBadge ? props.onBackToList : undefined;
+  const badgedBack = backBadge
+    ? ((props.guardBack ? props.onBack : undefined) ?? props.onBackToList)
+    : undefined;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList

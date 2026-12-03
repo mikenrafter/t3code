@@ -62,7 +62,8 @@ import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestSha
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
-import { ThreadPendingQuestions, type OffscreenThreadQuestion } from "./ThreadPendingQuestions";
+import { ThreadPendingQuestions } from "./ThreadPendingQuestions";
+import type { OffscreenThreadQuestion } from "./PendingQuestionSheet";
 import { inboxQuestionTarget, type MobileInboxQuestion } from "../home/questionInbox";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
@@ -4152,11 +4153,43 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ],
   );
   const publishOffscreenQuestions = props.onOffscreenQuestionsChange;
+  const lastQuestionPublication = useRef<{
+    readonly publish: typeof publishOffscreenQuestions;
+    readonly threadKey: string;
+    readonly questions: readonly OffscreenThreadQuestion[];
+  } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes native list visibility to the composer outside the feed
   useLayoutEffect(() => {
-    if (!publishOffscreenQuestions) return;
-    publishOffscreenQuestions(settling ? [] : offscreenQuestions);
-  }, [publishOffscreenQuestions, settling, offscreenQuestions]);
+    if (!publishOffscreenQuestions) {
+      lastQuestionPublication.current = null;
+      return;
+    }
+    const questions = settling ? [] : offscreenQuestions;
+    const previous = lastQuestionPublication.current;
+    if (
+      previous?.publish === publishOffscreenQuestions &&
+      previous.threadKey === feedThreadKey &&
+      previous.questions.length === questions.length &&
+      previous.questions.every(
+        (entry, index) =>
+          entry.question === questions[index]?.question && entry.side === questions[index]?.side,
+      )
+    ) {
+      return;
+    }
+    lastQuestionPublication.current = {
+      publish: publishOffscreenQuestions,
+      threadKey: feedThreadKey,
+      questions,
+    };
+    publishOffscreenQuestions(questions);
+  }, [
+    publishOffscreenQuestions,
+    lastQuestionPublication,
+    feedThreadKey,
+    settling,
+    offscreenQuestions,
+  ]);
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
