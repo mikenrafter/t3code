@@ -818,9 +818,9 @@ it("unfolds the question's run and lands on the question before finishing", asyn
     viewPosition: 0.2,
     animated: false,
   });
-  const landedIds = list().data.map(({ id }) => id);
-  expect(landedIds).not.toContain(olderFold);
-  expect(landedIds).toContain(newerFold);
+  // The fold row stays as the collapse header; only the older run's fold opens.
+  expect(list().data.find(({ id }) => id === olderFold)).toMatchObject({ expanded: true });
+  expect(list().data.find(({ id }) => id === newerFold)).toMatchObject({ expanded: false });
   expect(pendingThreadJump(threadKey)).toBe(target);
   expect(onLanded).not.toHaveBeenCalled();
   await act(async () => finishScroll());
