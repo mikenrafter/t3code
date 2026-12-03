@@ -1,3 +1,9 @@
+import {
+  ThreadPanels,
+  ThreadPanelsJson,
+  ThreadPanelShells,
+  ThreadPanelShellsJson,
+} from "./threadPanel.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
@@ -513,6 +519,7 @@ export const OrchestrationV2WorkQueue = Schema.Struct({
 export type OrchestrationV2WorkQueue = typeof OrchestrationV2WorkQueue.Type;
 
 export const OrchestrationV2AppThread = Schema.Struct({
+  panels: Schema.optionalKey(ThreadPanels),
   workQueue: Schema.optional(OrchestrationV2WorkQueue),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2377,6 +2384,18 @@ export const OrchestrationV2RecoveryGroup = Schema.Union([
 ]);
 export type OrchestrationV2RecoveryGroup = typeof OrchestrationV2RecoveryGroup.Type;
 
+const ThreadPanelFileChange = Schema.Struct({
+  key: Schema.String,
+  registration: Schema.NullOr(
+    Schema.Struct({
+      realpath: Schema.String,
+      dev: Schema.String,
+      ino: Schema.String,
+    }),
+  ),
+});
+export type ThreadPanelFileChange = typeof ThreadPanelFileChange.Type;
+
 export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2402,7 +2421,6 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.tool-overrides-updated",
       "thread.visited",
       "thread.marked-unread",
-      "thread.metadata-updated",
       "thread.pull-request-synced",
       "thread.issue-synced",
       "thread.runtime-mode-updated",
@@ -2412,6 +2430,12 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.guest-share-updated",
     ]),
     payload: OrchestrationV2AppThread,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.metadata-updated"),
+    payload: OrchestrationV2AppThread,
+    panelFileChange: Schema.optionalKey(ThreadPanelFileChange),
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2605,6 +2629,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  panels: Schema.optionalKey(ThreadPanelShells),
   workQueue: Schema.optional(OrchestrationV2WorkQueue),
   recoveryGroup: Schema.optionalKey(OrchestrationV2RecoveryGroup),
   ...OrchestrationV2CreationFields,
@@ -2845,6 +2870,7 @@ export type OrchestrationV2StoredEvent = typeof OrchestrationV2StoredEvent.Type;
 
 export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((fields) => ({
   ...fields,
+  panels: Schema.optionalKey(ThreadPanelsJson),
   createdAt: Schema.DateTimeUtcFromString,
   updatedAt: Schema.DateTimeUtcFromString,
   archivedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -3308,6 +3334,7 @@ export type OrchestrationV2LatestVisibleMessageSummaryJson =
 
 export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFields((fields) => ({
   ...fields,
+  panels: Schema.optionalKey(ThreadPanelShellsJson),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
@@ -3411,7 +3438,6 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.marked-unread",
       "thread.pull-request-synced",
       "thread.issue-synced",
-      "thread.metadata-updated",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
@@ -3419,6 +3445,12 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.guest-share-updated",
     ]),
     payload: OrchestrationV2AppThreadJson,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.metadata-updated"),
+    payload: OrchestrationV2AppThreadJson,
+    panelFileChange: Schema.optionalKey(ThreadPanelFileChange),
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,

@@ -1767,6 +1767,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    panelTest?: {
+      readonly environment: NonNullable<
+        ProviderAdapter.ProviderAdapterV2OpenSessionInput["panelEnvironment"]
+      >;
+      readonly observeSpawn: (environment: NodeJS.ProcessEnv) => void;
+    },
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1783,8 +1789,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
-        open: (openInput) =>
-          Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
+        open: (openInput) => {
+          panelTest?.observeSpawn(openInput.environment);
+          return Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterOpenSessionError({
@@ -1822,7 +1829,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 Effect.provide(context),
               ),
             ),
-          ),
+          );
+        },
       };
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
@@ -1853,6 +1861,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         promptSuggestions,
+        ...(panelTest === undefined ? {} : { panelEnvironment: panelTest.environment }),
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -5664,6 +5673,77 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  // why: Codex shares one app-server while its shell credentials belong to individual threads.
+  // # catches: putting the first credential in the shared spawn env, or reusing it in the second thread config.
+  it.effect("sets separate panel credentials for two threads on one Codex process", () =>
+    Effect.gen(function* () {
+      const scenario = "codex-panel-environment";
+      const first = ThreadId.make(`thread-${scenario}`);
+      const second = ThreadId.make("thread-panel-secondary");
+      const tokenByThread = new Map([
+        [first, "first-test-token"],
+        [second, "second-test-token"],
+      ]);
+      const launch = (threadId: ThreadId, nativeThreadId: string) =>
+        codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused-turn",
+          prompt: "unused-prompt",
+          threadConfig: {
+            "shell_environment_policy.set.T3_PANEL_URL": "http://127.0.0.1:4567",
+            "shell_environment_policy.set.T3_THREAD_ID": threadId,
+            "shell_environment_policy.set.T3_PANEL_TOKEN": tokenByThread.get(threadId)!,
+          },
+        });
+      const firstEntries = launch(first, "first-native-panel-thread").slice(0, 5);
+      const secondEntries = launch(second, "second-native-panel-thread")
+        .slice(3, 5)
+        .map((entry) => ({
+          ...entry,
+          frame: { ...(("frame" in entry ? entry.frame : undefined) as object), id: 3 },
+        }));
+      const spawned: NodeJS.ProcessEnv[] = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({ scenario, entries: [...firstEntries, ...secondEntries] }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          environment: (threadId) =>
+            Effect.succeed({
+              T3_PANEL_URL: "http://127.0.0.1:4567",
+              T3_THREAD_ID: threadId,
+              T3_PANEL_TOKEN: tokenByThread.get(threadId)!,
+            }),
+          observeSpawn: (environment) => spawned.push(environment),
+        },
+      );
+      const secondThread = yield* harness.runtime.ensureThread({
+        threadId: second,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.equal(harness.providerThread.nativeThreadRef?.nativeId, "first-native-panel-thread");
+      assert.equal(secondThread.nativeThreadRef?.nativeId, "second-native-panel-thread");
+      assert.deepEqual(spawned, [{}]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("resumes a provider thread without requesting or decoding its history", () =>

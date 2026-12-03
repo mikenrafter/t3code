@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  pendingGuestMessageCount,
+  waitingPanelIdleSince,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -568,6 +572,14 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface ProjectionStoreV2Shape {
+  readonly findPanelFile: (
+    threadId: ThreadId,
+    key: string,
+  ) => Effect.Effect<
+    { readonly realpath: string; readonly dev: string; readonly ino: string } | undefined,
+    ProjectionStoreReadError
+  >;
+
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
@@ -2373,6 +2385,21 @@ function shellFromState(input: {
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
+    ...(input.state.thread.panels === undefined
+      ? {}
+      : {
+          panels: input.state.thread.panels.map((panel) => ({
+            key: panel.key,
+            kind: panel.kind,
+            source: panel.source,
+            short: panel.short,
+            placement: panel.placement,
+            updatedAt: panel.updatedAt,
+            ...(waitingPanelIdleSince(panel) === undefined
+              ? {}
+              : { idleSince: waitingPanelIdleSince(panel) }),
+          })),
+        }),
     ...(input.state.thread.workQueue === undefined
       ? {}
       : { workQueue: input.state.thread.workQueue }),
@@ -2672,6 +2699,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 deleted_at = excluded.deleted_at,
                 payload_json = excluded.payload_json
             `;
+              if (event.type === "thread.deleted") {
+                yield* sql`DELETE FROM orchestration_v2_panel_files WHERE thread_id = ${event.threadId}`;
+              } else if (
+                event.type === "thread.metadata-updated" &&
+                event.panelFileChange !== undefined
+              ) {
+                const { key, registration } = event.panelFileChange;
+                if (registration === null) {
+                  yield* sql`DELETE FROM orchestration_v2_panel_files
+                    WHERE thread_id = ${event.threadId} AND panel_key = ${key}`;
+                } else {
+                  yield* sql`INSERT INTO orchestration_v2_panel_files (thread_id, panel_key, realpath, dev, ino)
+                    VALUES (${event.threadId}, ${key}, ${registration.realpath}, ${registration.dev}, ${registration.ino})
+                    ON CONFLICT (thread_id, panel_key) DO UPDATE
+                      SET realpath = excluded.realpath, dev = excluded.dev, ino = excluded.ino`;
+                }
+              }
               // EventSink applies committed events serially; retries retain the original membership.
               if (event.type === "thread.created" && event.payload.forkedFrom?.type === "run") {
                 const fork = event.payload.forkedFrom;
@@ -10560,6 +10604,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
+      findPanelFile: readOnReader(
+        Effect.fn("ProjectionStore.findPanelFile")(function* (threadId, key) {
+          const [file] = yield* sql<{
+            readonly realpath: string;
+            readonly dev: string;
+            readonly ino: string;
+          }>`
+          SELECT realpath, dev, ino FROM orchestration_v2_panel_files
+          WHERE thread_id = ${threadId} AND panel_key = ${key}
+        `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+          return file;
+        }),
+      ),
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),

@@ -67,6 +67,7 @@ export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,
 ): OrchestrationV2ThreadProjection => {
   const {
+    panels: _panels,
     status: _status,
     activeRunId: _activeRunId,
     latestRunId: _latestRunId,

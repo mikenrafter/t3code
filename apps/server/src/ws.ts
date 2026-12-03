@@ -1,3 +1,4 @@
+import * as ThreadPanels from "./orchestration-v2/ThreadPanels.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -39,6 +40,8 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  ThreadPanelError,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
@@ -1605,6 +1608,10 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+      // Optional only so test layers can omit it; server.ts always provides it.
+      const threadPanels = Option.getOrUndefined(
+        yield* Effect.serviceOption(ThreadPanels.ThreadPanels),
+      );
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
       const layoutCommandApprovalWrites =
@@ -3291,6 +3298,16 @@ export const layerWsRpc = (
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),
+        [WS_METHODS.threadPanelViewUrl]: (input) =>
+          currentSession.subject === "mcp-client"
+            ? Effect.fail(rpcAuthorizationError(AuthOrchestrationReadScope))
+            : (threadPanels?.issueViewUrl(input) ??
+              Effect.fail(new ThreadPanelError({ code: "panel.internal" }))),
+        [WS_METHODS.threadPanelRemove]: (input) =>
+          currentSession.subject === "mcp-client"
+            ? Effect.fail(rpcAuthorizationError(AuthOrchestrationOperateScope))
+            : (threadPanels?.remove(input) ??
+              Effect.fail(new ThreadPanelError({ code: "panel.internal" }))),
         [WS_METHODS.assetsCreateUrl]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {

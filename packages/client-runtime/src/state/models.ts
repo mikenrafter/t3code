@@ -130,7 +130,9 @@ export interface ThreadRuntimeSummary {
 /** The runtime summary a thread's structure determines; see ThreadStructure. */
 export type ThreadStructureRuntime = Omit<ThreadRuntimeSummary, "updatedAt">;
 
-export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | undefined): boolean {
+export function threadRuntimeIsActive(
+  runtime: Pick<ThreadStructureRuntime, "status"> | null | undefined,
+): boolean {
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
@@ -183,6 +185,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly workQueue?: OrchestrationV2ThreadShell["workQueue"];
+  readonly panels?: OrchestrationV2ThreadShell["panels"];
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   readonly id: ThreadId;
@@ -338,6 +341,7 @@ export function presentThreadShell(
     id: thread.id,
     projectId: thread.projectId,
     ...(thread.workQueue === undefined ? {} : { workQueue: thread.workQueue }),
+    ...(thread.panels === undefined ? {} : { panels: thread.panels }),
     title:
       thread.lineage.relationshipToParent === "subagent"
         ? formatSubagentDisplayTitle(thread.title)

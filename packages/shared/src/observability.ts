@@ -416,10 +416,12 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
 }
 
 // WebSocket tickets and their DPoP proofs ride in URL queries and stay valid after the request.
-const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
+const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop|panelViewToken)=[^&#"\\\s]*/g;
 
 const redactUrlCredentials = (text: string) =>
-  text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
+  text
+    .replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>")
+    .replace(/(T3_PANEL_TOKEN["']?\s*[:=]\s*["']?)[\w-]{43}/gi, "$1<redacted>");
 
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
@@ -674,9 +676,11 @@ class LocalFileSpan implements Tracer.Span {
 
   attribute(key: string, value: unknown): void {
     const recorded =
-      (key === "url.full" || key === "url.query") && typeof value === "string"
-        ? redactUrlCredentials(value)
-        : value;
+      key === "T3_PANEL_TOKEN"
+        ? "<redacted>"
+        : (key === "url.full" || key === "url.query") && typeof value === "string"
+          ? redactUrlCredentials(value)
+          : value;
     this.attributes.set(key, recorded);
     this.delegate.attribute(key, recorded);
   }

@@ -564,7 +564,17 @@ export const ProviderAdapterV2Error = Schema.Union([
 ]);
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
+export interface ThreadPanelEnvironment {
+  readonly T3_PANEL_URL: string;
+  readonly T3_THREAD_ID: ThreadId;
+  readonly T3_PANEL_TOKEN: string;
+}
+
 export interface ProviderAdapterV2OpenSessionInput {
+  readonly panelEnvironment?: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ThreadPanelEnvironment | undefined>;
+
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;

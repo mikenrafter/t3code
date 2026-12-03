@@ -1,3 +1,4 @@
+import * as ThreadPanelTokens from "./ThreadPanelTokens.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -353,6 +354,7 @@ interface LiveSessionEntry {
   >;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  readonly panelSession: ThreadPanelTokens.ProviderPanelSession | undefined;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
@@ -488,6 +490,10 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      // Optional only so test layers can omit it; server.ts always provides it.
+      const panelTokens = Option.getOrUndefined(
+        yield* Effect.serviceOption(ThreadPanelTokens.ThreadPanelTokens),
+      );
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
@@ -1644,6 +1650,7 @@ export const layerWithOptions = (
               onNone: () => Effect.void,
               onSome: (entry) =>
                 Effect.gen(function* () {
+                  if (entry.panelSession !== undefined) yield* entry.panelSession.close;
                   const detachedThread =
                     input.detachedThreadId === undefined
                       ? {}
@@ -3439,6 +3446,11 @@ export const layerWithOptions = (
                 }
               });
               const sessionScope = yield* Scope.fork(sessionScopes);
+              const panelSession =
+                panelTokens === undefined
+                  ? undefined
+                  : yield* panelTokens.bindSession(sessionScope);
+
               // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
@@ -3452,6 +3464,9 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    ...(panelSession === undefined
+                      ? {}
+                      : { panelEnvironment: panelSession.environment }),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),
@@ -3471,6 +3486,7 @@ export const layerWithOptions = (
                   // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
                   Effect.onError(() =>
                     dropReservation.pipe(
+                      Effect.andThen(panelSession?.close ?? Effect.void),
                       Effect.andThen(
                         prepared.issued
                           ? clearMcpSession(input.threadId, mcpCredentialId)
@@ -3518,6 +3534,7 @@ export const layerWithOptions = (
                 eventSubscribers,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
+                panelSession,
                 idleGeneration: 0,
                 busyTurns: new Set(),
                 idleFiber: null,
@@ -3801,6 +3818,10 @@ export const layerWithOptions = (
               return;
             }
             const detached = detachResult.value.entry;
+            // A shared provider may keep the thread loaded with its first shell env, so plain
+            // detaches keep the panel token like the MCP credential; terminal ones revoke it.
+            if (detached.panelSession !== undefined && input.revokeMcpCredential === true)
+              yield* detached.panelSession.detach(input.threadId);
             if (
               detached.attachedThreadIds.size === 0 &&
               !detached.supportsMultipleProviderThreads

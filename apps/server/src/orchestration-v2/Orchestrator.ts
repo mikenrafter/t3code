@@ -1,3 +1,4 @@
+import * as ThreadPanelTokens from "./ThreadPanelTokens.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -24,6 +25,13 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  THREAD_PANEL_LIMIT,
+  ThreadPanelError,
+  ThreadPanelJson,
+  type ThreadPanel,
+  type ThreadPanelWrite,
+  type ThreadPanelFileChange,
+  type ThreadPanelTarget,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -467,7 +475,18 @@ export interface OrchestratorV2DispatchResult {
   readonly replayed?: true;
 }
 
+type ThreadPanelMutation = ThreadPanelTarget &
+  (
+    | { readonly panel: ThreadPanelWrite; readonly file: ThreadPanelFileChange["registration"] }
+    | { readonly panel?: undefined; readonly file?: undefined }
+  );
+
 export interface OrchestratorV2Shape {
+  readonly mutateThreadPanel: (
+    input: ThreadPanelMutation,
+    admit?: Effect.Effect<void, ThreadPanelError>,
+  ) => Effect.Effect<ThreadPanel | undefined, ThreadPanelError>;
+
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -1787,6 +1806,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  // Optional only so test layers can omit it; server.ts always provides it.
+  const panelTokens = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadPanelTokens.ThreadPanelTokens),
+  );
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -17396,6 +17419,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+    if (command.type === "thread.delete" && panelTokens !== undefined) {
+      yield* Effect.forEach(
+        committed.storedEvents,
+        ({ event }) =>
+          event.type === "thread.deleted" ? panelTokens.revokeThread(event.threadId) : Effect.void,
+        { discard: true },
+      );
+    }
+
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -18073,7 +18105,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
+  const encodePanel = Schema.encodeEffect(Schema.fromJsonString(ThreadPanelJson));
+  const mutateThreadPanel: OrchestratorV2Shape["mutateThreadPanel"] = Effect.fn(
+    "Orchestrator.mutateThreadPanel",
+  )(function (input, admit = Effect.void) {
+    const { threadId, key } = input;
+    const internal = () => new ThreadPanelError({ code: "panel.internal" });
+    return threadDispatch.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const thread = yield* findThread(threadId).pipe(Effect.mapError(internal));
+        if (thread === null || thread.deletedAt !== null)
+          return yield* new ThreadPanelError({ code: "panel.thread-not-found" });
+        const panels = thread.panels ?? [];
+        const previous = panels.find((panel) => panel.key === key);
+        if (
+          input.panel !== undefined &&
+          previous === undefined &&
+          panels.length >= THREAD_PANEL_LIMIT
+        )
+          return yield* new ThreadPanelError({ code: "panel.limit" });
+        yield* admit;
+        const now = yield* DateTime.now;
+        const panel =
+          input.panel === undefined ? undefined : { ...input.panel, key, updatedAt: now };
+        if (panel === undefined && previous === undefined) return;
+        if (panel !== undefined && previous !== undefined) {
+          const proposed = yield* encodePanel({ ...panel, updatedAt: previous.updatedAt }).pipe(
+            Effect.mapError(internal),
+          );
+          const existing = yield* encodePanel(previous).pipe(Effect.mapError(internal));
+          if (proposed === existing) {
+            const registered =
+              input.file == null
+                ? undefined
+                : yield* projectionStore
+                    .findPanelFile(threadId, key)
+                    .pipe(Effect.mapError(internal));
+            if (
+              registered?.realpath === input.file?.realpath &&
+              registered?.dev === input.file?.dev &&
+              registered?.ino === input.file?.ino
+            )
+              return previous;
+          }
+        }
+        const next = panels.filter((candidate) => candidate.key !== key);
+        if (panel !== undefined) next.push(panel);
+        next.sort(
+          (left, right) =>
+            left.placement.order - right.placement.order ||
+            (left.key < right.key ? -1 : Number(left.key > right.key)),
+        );
+        const event = yield* makeSystemEvent<
+          Extract<OrchestrationV2DomainEvent, { readonly type: "thread.metadata-updated" }>
+        >({
+          type: "thread.metadata-updated",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, panels: next },
+          panelFileChange: { key, registration: input.file ?? null },
+        }).pipe(Effect.mapError(internal));
+        yield* eventSink.write({ events: [event] }).pipe(Effect.mapError(internal));
+        return panel;
+      }),
+    );
+  });
+
   return OrchestratorV2.of({
+    mutateThreadPanel,
     resumeQueuedRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,
