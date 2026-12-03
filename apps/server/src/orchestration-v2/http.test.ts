@@ -9,6 +9,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
+  OrchestrationV2AppThreadJson,
   OrchestrationV2Run,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2TurnItem,
@@ -483,3 +484,30 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     }
   }),
 );
+
+const panelTime = "2026-10-10T16:20:00.000Z";
+const waitingPanel = (order = 30) => ({
+  kind: "waiting",
+  source: "vigil",
+  title: "Running now",
+  short: "Tests running",
+  placement: { bar: true, inbox: false, order },
+  data: { label: "Tests", startedAt: panelTime },
+});
+
+// why: readers on older builds must retain known records when a newer writer adds a kind.
+// # catches: dropping the whole list on one unknown record or passing unknown records to clients.
+it("decodes known panels around an unreadable panel", () => {
+  const decode = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2AppThread));
+  const wire = Schema.encodeSync(OrchestrationV2AppThreadJson)(thread);
+  const valid = { ...waitingPanel(), key: "vigil", updatedAt: panelTime };
+  const panels = [valid, { ...valid, kind: "future" }, { ...valid, key: "other" }];
+  expect(decode(wire)).not.toHaveProperty("panels");
+  expect(decode({ ...wire, panels })).toMatchObject({
+    panels: [
+      { key: "vigil", kind: "waiting", updatedAt: DateTime.makeUnsafe(panelTime) },
+      { key: "other", kind: "waiting", updatedAt: DateTime.makeUnsafe(panelTime) },
+    ],
+  });
+});
+
