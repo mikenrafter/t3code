@@ -1,3 +1,4 @@
+import type { ThreadPanel } from "./panels.types";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -392,6 +393,11 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const panelThread:
+    | (NonNullable<typeof selectedThreadDetail>["thread"] & {
+        readonly panels?: readonly ThreadPanel[];
+      })
+    | undefined = selectedThreadDetail?.thread;
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -1073,6 +1079,7 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
+        panels={panelThread?.panels}
         contentPresentation={contentPresentation}
         screenTone={connectionTone(
           routeConnectionState,

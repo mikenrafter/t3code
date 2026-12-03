@@ -184,6 +184,7 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
   readonly composerGesturesEnabled?: boolean;
+  readonly inboxPanelsEnabled?: boolean;
   readonly seenQuestionRequests?: Readonly<Record<string, readonly string[]>>;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
@@ -285,6 +286,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
     composerGesturesEnabled?: boolean;
+    inboxPanelsEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -453,6 +455,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
+  }
+  if (typeof parsed.inboxPanelsEnabled === "boolean") {
+    preferences.inboxPanelsEnabled = parsed.inboxPanelsEnabled;
   }
   if (typeof parsed.composerGesturesEnabled === "boolean") {
     preferences.composerGesturesEnabled = parsed.composerGesturesEnabled;

@@ -1,3 +1,6 @@
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { useDeviceType } from "../../native/native-layout-metrics";
 import { QuestionInboxShelf } from "./QuestionInboxShelf";
 import { inboxQuestionsForThread, inboxQuestionTarget, sortInboxEntries } from "./questionInbox";
 import { visibleQuestionInboxThreadsAtom } from "../../state/threads";
@@ -214,6 +217,12 @@ function renderHomeScrollView(props: ScrollViewProps) {
 
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
+  const deviceType = useDeviceType();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const showInboxPanels =
+    deviceType === "phone" &&
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.inboxPanelsEnabled === true;
   const m = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabs();
@@ -712,8 +721,9 @@ export function HomeScreen(props: HomeScreenProps) {
         recoveryDetails={recoveryDetails}
         recoveryIncident={recoveryIncident}
         recoveryDisclosure={recoveryDisclosure}
-        openQuestionCount={item.item.openQuestionCount ?? 0}
+        openQuestionCount={deviceType === "phone" ? 0 : (item.item.openQuestionCount ?? 0)}
         workQueueProgress={item.item.workQueueProgress}
+        showInboxPanels={showInboxPanels}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}

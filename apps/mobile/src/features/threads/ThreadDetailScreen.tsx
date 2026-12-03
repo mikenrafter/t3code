@@ -1,7 +1,7 @@
 import { useTrackThreadQuestions } from "./useThreadQuestionBackBadge";
-import { ComposerPendingQuestions } from "./ComposerPendingQuestions";
-import type { OffscreenThreadQuestion } from "./PendingQuestionSheet";
-import { WORK_QUEUE_BANNER_INSET } from "./ThreadWorkQueueBanner";
+import { ThreadStatusPanels } from "./ThreadStatusPanels";
+import type { ThreadPanel, ThreadPanelActions } from "./panels.types";
+import { threadPanelIsIdle } from "./panels.logic";
 import { inboxQuestionsForThread, inboxQuestionTarget } from "../home/questionInbox";
 import { AnswerSheet } from "../home/QuestionInboxShelf";
 import { questionInboxThreadsAtom } from "../../state/threads";
@@ -252,6 +252,8 @@ export interface ThreadDetailScreenProps {
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
+  readonly panels?: readonly ThreadPanel[] | undefined;
+  readonly panelActions?: ThreadPanelActions | undefined;
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
@@ -349,7 +351,7 @@ export interface ThreadDetailScreenProps {
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
-const noOffscreenQuestions: readonly OffscreenThreadQuestion[] = [];
+const noPanels: readonly ThreadPanel[] = [];
 
 // Kept in a child so focus and app state changes do not re-render the thread body.
 function ThreadDetailTracking(props: {
@@ -1178,22 +1180,11 @@ function ThreadDetailBody(
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
-  // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
-  // view translates, so it gets the full height while the keyboard is closed and never crosses
-  // the header while the keyboard moves.
   const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
   const layoutVariant = props.layoutVariant ?? "compact";
   const isSplitLayout = layoutVariant !== "compact";
-  const usePhoneQuestionInbox = questionInboxEnabled && !isSplitLayout && deviceType === "phone";
-  const composerQuestionBanner = usePhoneQuestionInbox && !isProviderSubagent;
-  const questionBannerHeight = useSharedValue(0);
-  const workQueueInset =
-    (props.selectedThread.workQueue?.items.length ?? 0) > 0 ? WORK_QUEUE_BANNER_INSET : 0;
-  const questionBannerClearance = useDerivedValue(() => {
-    if (!composerQuestionBanner) return 0;
-    const bannerHeight = questionBannerHeight.get();
-    return bannerHeight > 0 ? bannerHeight + workQueueInset : 0;
-  });
+  const usePhonePanels = !isSplitLayout && deviceType === "phone";
+  const usePhoneQuestionInbox = questionInboxEnabled && usePhonePanels;
   const pendingUserInputMaxHeight = useDerivedValue(() =>
     derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
@@ -1202,7 +1193,6 @@ function ThreadDetailBody(
       // An in-flow question shares the room above it with the floating control.
       composerOverlapHeight:
         composerBottomInset +
-        questionBannerClearance.get() +
         (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
     }),
   );
@@ -1218,7 +1208,7 @@ function ThreadDetailBody(
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      composerOverlapHeight: composerOverlapHeight + questionBannerClearance.get(),
+      composerOverlapHeight,
     }),
     flexGrow: 0,
   }));
@@ -1359,7 +1349,6 @@ function ThreadDetailBody(
     () => (questionInboxEnabled ? inboxQuestionsForThread(props.selectedThread) : undefined),
     [questionInboxEnabled, props.selectedThread],
   );
-  const [offscreenQuestions, setOffscreenQuestions] = useState(noOffscreenQuestions);
   const jumpToPendingQuestion = (question: ReturnType<typeof inboxQuestionsForThread>[number]) =>
     requestThreadQuestionJump(selectedThreadKey, inboxQuestionTarget(question));
   const contentMaxWidth =
@@ -1368,6 +1357,12 @@ function ThreadDetailBody(
       : isSplitLayout
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
+  const panelQueue = props.selectedThread.workQueue;
+  const showPanelBar =
+    usePhonePanels &&
+    ((props.panels?.length ?? 0) > 0 ||
+      (pendingQuestions?.length ?? 0) > 0 ||
+      (panelQueue?.items.length ?? 0) > 0);
   const providerSubagentProvider = props.serverConfig?.providers.find(
     (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
   );
@@ -1682,7 +1677,31 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <ThreadFeed
-                  workQueue={props.selectedThread.workQueue}
+                  workQueue={usePhonePanels ? undefined : panelQueue}
+                  headerPanel={
+                    showPanelBar ? (
+                      <ThreadStatusPanels
+                        thread={{
+                          environmentId: props.environmentId,
+                          threadId: props.selectedThread.id,
+                        }}
+                        written={props.panels ?? noPanels}
+                        questions={pendingQuestions ?? []}
+                        queue={panelQueue}
+                        idle={threadPanelIsIdle(props.selectedThread.runtime)}
+                        canViewWritten={!props.selectedThread.linkOrigin}
+                        canRemoveWritten={props.canOperateThread}
+                        actions={props.panelActions}
+                        canOpenQuestion={(requestId) =>
+                          findQuestion(requestId, props.selectedThread.id) !== null
+                        }
+                        onOpenQuestion={(requestId) =>
+                          setAnsweringQuestion(findQuestion(requestId, props.selectedThread.id))
+                        }
+                        onJump={jumpToPendingQuestion}
+                      />
+                    ) : undefined
+                  }
                   canOpenQuestion={(requestId) =>
                     findQuestion(requestId, props.selectedThread.id) !== null
                   }
@@ -1690,9 +1709,6 @@ function ThreadDetailBody(
                     setAnsweringQuestion(findQuestion(requestId, props.selectedThread.id))
                   }
                   pendingQuestions={pendingQuestions}
-                  onOffscreenQuestionsChange={
-                    composerQuestionBanner ? setOffscreenQuestions : undefined
-                  }
                   onJumpToQuestion={jumpToPendingQuestion}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
@@ -1870,20 +1886,6 @@ function ThreadDetailBody(
                       });
                     }}
                   />
-                  {composerQuestionBanner ? (
-                    <View
-                      pointerEvents="box-none"
-                      onLayout={(event) =>
-                        questionBannerHeight.set(event.nativeEvent.layout.height)
-                      }
-                    >
-                      <ComposerPendingQuestions
-                        questions={offscreenQuestions}
-                        keyboardVisible={isKeyboardVisible && keyboardStickyEnabled}
-                        onJump={jumpToPendingQuestion}
-                      />
-                    </View>
-                  ) : null}
                   <ComposerPanels
                     className="w-full"
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}

@@ -1,3 +1,4 @@
+import { ThreadInboxPanels } from "./ThreadInboxPanels";
 import { WorkQueueProgress } from "./ThreadQuestionAndWorkQueue";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
@@ -841,6 +842,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly recoveryDisclosure?: RecoveryDisclosure | undefined;
   readonly environmentLabel: string | null;
   readonly openQuestionCount?: number;
+  readonly showInboxPanels?: boolean;
   readonly workQueueProgress?: { readonly done: number; readonly total: number } | undefined;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
@@ -1650,7 +1652,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           />
         </View>
       ) : null}
-      {props.workQueueProgress ? (
+      {props.showInboxPanels ? (
+        <View style={{ paddingLeft: titleTextInset }}>
+          <ThreadInboxPanels thread={props.thread} queue={props.workQueueProgress} />
+        </View>
+      ) : props.workQueueProgress ? (
         <View style={{ paddingLeft: titleTextInset }}>
           <WorkQueueProgress {...props.workQueueProgress} />
         </View>

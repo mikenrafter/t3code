@@ -9,6 +9,7 @@ import {
   type OrchestrationV2WorkQueue,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
+import { THREAD_STATUS_BAR_HEIGHT } from "./panels.logic";
 import { AsyncQuestionCard } from "./ThreadQuestionAndWorkQueue";
 import {
   ThreadWorkQueueBanner,
@@ -405,10 +406,8 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly workQueue?: OrchestrationV2WorkQueue | undefined;
+  readonly headerPanel?: ReactNode;
   readonly pendingQuestions?: readonly MobileInboxQuestion[] | undefined;
-  readonly onOffscreenQuestionsChange?:
-    | ((questions: readonly OffscreenThreadQuestion[]) => void)
-    | undefined;
   readonly onJumpToQuestion?: ((question: MobileInboxQuestion) => void) | undefined;
   readonly canOpenQuestion?: ((requestId: RuntimeRequestId) => boolean) | undefined;
   readonly onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
@@ -3434,7 +3433,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
   // The queue banner floats under the header, so the list clears it by a constant.
   const hasWorkQueue = (props.workQueue?.items.length ?? 0) > 0;
-  const listTopInset = anchorTopInset + (hasWorkQueue ? WORK_QUEUE_BANNER_INSET : 0);
+  const hasHeaderPanel = props.headerPanel !== undefined;
+  const listTopInset =
+    anchorTopInset +
+    (hasHeaderPanel ? THREAD_STATUS_BAR_HEIGHT : hasWorkQueue ? WORK_QUEUE_BANNER_INSET : 0);
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -4152,44 +4154,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             },
           ],
   );
-  const publishOffscreenQuestions = props.onOffscreenQuestionsChange;
-  const lastQuestionPublication = useRef<{
-    readonly publish: typeof publishOffscreenQuestions;
-    readonly threadKey: string;
-    readonly questions: readonly OffscreenThreadQuestion[];
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes native list visibility to the composer outside the feed
-  useLayoutEffect(() => {
-    if (!publishOffscreenQuestions) {
-      lastQuestionPublication.current = null;
-      return;
-    }
-    const questions = settling ? [] : offscreenQuestions;
-    const previous = lastQuestionPublication.current;
-    if (
-      previous?.publish === publishOffscreenQuestions &&
-      previous.threadKey === feedThreadKey &&
-      previous.questions.length === questions.length &&
-      previous.questions.every(
-        (entry, index) =>
-          entry.question === questions[index]?.question && entry.side === questions[index]?.side,
-      )
-    ) {
-      return;
-    }
-    lastQuestionPublication.current = {
-      publish: publishOffscreenQuestions,
-      threadKey: feedThreadKey,
-      questions,
-    };
-    publishOffscreenQuestions(questions);
-  }, [
-    publishOffscreenQuestions,
-    lastQuestionPublication,
-    feedThreadKey,
-    settling,
-    offscreenQuestions,
-  ]);
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -4657,7 +4621,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             extraData={listAppearanceData}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
-            {...(props.pendingQuestions === undefined
+            {...(props.pendingQuestions === undefined || hasHeaderPanel
               ? {}
               : { onViewableItemsChanged: onQuestionVisibilityChanged })}
             keyExtractor={(entry) => entry.id}
@@ -4767,6 +4731,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           </View>
         ) : null}
+        {hasHeaderPanel ? (
+          <View className="absolute inset-x-0" style={{ top: anchorTopInset }}>
+            {props.headerPanel}
+          </View>
+        ) : null}
         {props.workQueue && hasWorkQueue ? (
           <View
             className="absolute"
@@ -4785,10 +4754,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           </View>
         ) : null}
-        {!publishOffscreenQuestions &&
-        !settling &&
-        questionPositions.length > 0 &&
-        props.onJumpToQuestion ? (
+        {!hasHeaderPanel && !settling && questionPositions.length > 0 && props.onJumpToQuestion ? (
           <View
             className="absolute"
             pointerEvents="box-none"

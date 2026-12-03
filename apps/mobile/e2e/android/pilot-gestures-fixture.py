@@ -17,6 +17,9 @@ base = Path(sys.argv[1])
 workspace = base / "workspace"
 workspace.mkdir(exist_ok=True)
 stamp = datetime.now(timezone.utc)
+panels_mode = sys.argv[2] if len(sys.argv) > 2 else ""
+with_written_panels = panels_mode == "panels"
+with_queue = panels_mode in ("panels", "derived-panels")
 project = "pilot"
 model = dict(instanceId="codex", model="gpt-5.4")
 prefix = "orchestration_v2_projection_"
@@ -70,12 +73,66 @@ with sqlite3.connect(base / "userdata" / "statev2.sqlite") as db:
             snoozedAt=None, pinnedAt=None, autoSettleDisabledAt=None, pinOrderKey=None,
             activeOrderKey=None, lastVisitedAt=None, deletedAt=None,
         )
+        if with_queue and number == 0:
+            thread["workQueue"] = dict(version=1, items=[
+                dict(id="spec", text="Spec gate", status="done"),
+                dict(id="red", text="Red tests", status="done"),
+                dict(id="green", text="Green", status="done"),
+                dict(id="review", text="Review round 2", status="doing"),
+                dict(id="verify", text="Try APK build", status="waiting_on_owner"),
+                dict(id="hardening", text="Hardening", status="todo"),
+            ])
+        if with_written_panels and number < 2:
+            panel_specs = (
+                ("estimate", "agentpace", "APK estimate", "Fresh APK", "APK for thread panels", 10, True, True,
+                 dict(startedAt=time_at(-42), p50At=time_at(26), p80At=time_at(56), nowPhase="APK", behindS=720)),
+                ("waiting", "vigil", "Running now", "Sol fix", "Session hold", 30, True, True,
+                 dict(label="Sol fix", startedAt=time_at(-6), expectEndAt=time_at(9), next="APK build")
+                 if number == 0 else dict(label="Idle", startedAt=time_at(-41))),
+                ("review", "review-ledger", "Review", "R2 meets bar", "Review ledger", 40, False, False,
+                 dict(axes=["Correctness", "Security", "Tests", "Perf", "Simplicity"], bar=[8, 8, 7, 7, 6],
+                      rounds=[dict(name="R1", scores=[6, 8, 5, 7, 6]), dict(name="R2", scores=[8, 9, 8, 8, 7])],
+                      open=1)),
+            )
+            thread["panels"] = []
+            for kind, source, title, short, heading, order, bar, inbox, payload in panel_specs:
+                path = workspace / f"{thread_id}-{kind}.html"
+                path.write_text(
+                    f'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+                    f'<title>{heading}</title><h2 id="heading">Loading fixture</h2>'
+                    f'<script>document.getElementById("heading").textContent = {json.dumps(heading)};</script>'
+                    '<a href="/.well-known/t3/environment">Leave this panel</a>',
+                    encoding="utf-8",
+                )
+                stat = path.stat()
+                insert(
+                    db, "orchestration_v2_panel_files", thread_id=thread_id, panel_key=kind,
+                    realpath=str(path.resolve()), dev=str(stat.st_dev), ino=str(stat.st_ino),
+                )
+                thread["panels"].append(dict(
+                    kind=kind, key=kind, source=source, title=title, short=short, data=payload,
+                    updatedAt=time_at(0 if number == 0 else -41), html=dict(path=str(path)),
+                    placement=dict(order=order, bar=bar, inbox=inbox),
+                ))
         insert(
             db, prefix + "threads", thread_id=thread_id, project_id=project, title=title,
             default_provider="codex", provider_instance_id="codex", runtime_mode="full-access",
             interaction_mode="default", created_at=thread["createdAt"], updated_at=updated,
             payload_json=json.dumps(thread),
         )
+        if with_written_panels and number == 0:
+            run = dict(
+                id="pilot-panels-run", threadId=thread_id, ordinal=1,
+                providerInstanceId="codex", modelSelection=model, providerThreadId=None,
+                userMessageId="pilot-0-message-1", rootNodeId=None, activeAttemptId=None,
+                status="waiting", requestedAt=time_at(-42), startedAt=time_at(-42),
+                completedAt=None, checkpointId=None, contextHandoffId=None,
+            )
+            insert(
+                db, prefix + "runs", run_id=run["id"], thread_id=thread_id, ordinal=1,
+                provider="codex", status=run["status"], requested_at=run["requestedAt"],
+                payload_json=json.dumps(run),
+            )
         question_at = time_at(-90)
         request_id = f"{thread_id}-question"
         node_id = f"{thread_id}-node"

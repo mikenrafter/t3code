@@ -101,7 +101,7 @@ type WorkQueueItem = OrchestrationV2WorkQueue["items"][number];
 type QuestionOpener = ((requestId: RuntimeRequestId) => boolean) | undefined;
 
 /** A waiting item whose question has closed counts as done; without a resolver, items keep their stored status. */
-function resolveQueueItem(item: WorkQueueItem, canOpenQuestion: QuestionOpener) {
+export function resolveQueueItem(item: WorkQueueItem, canOpenQuestion: QuestionOpener) {
   const canOpen =
     item.requestId !== undefined &&
     canOpenQuestion !== undefined &&

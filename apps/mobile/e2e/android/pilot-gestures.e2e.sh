@@ -182,7 +182,7 @@ start_server() {
   server_pid=$!
   for ((attempt=0; attempt<100; attempt++)); do
     kill -0 "$server_pid" 2>/dev/null || die "fixture server exited during startup"
-    if grep -q '^Pairing URL: ' "$server_log" && curl -fsS "http://127.0.0.1:$port/" >/dev/null; then return; fi
+    if grep -q '^Pairing URL: ' "$server_log" && curl -fsS "http://127.0.0.1:$port/.well-known/t3/environment" >/dev/null; then return; fi
     sleep 0.2
   done
   die "fixture server did not become ready"
@@ -293,10 +293,14 @@ device install -r "$apk"
 settings true
 start_server
 stop_server
-python3 "$fixture_script" "$base"
+python3 "$fixture_script" "$base" "${T3_ANDROID_PILOT_PANELS:-}"
 start_server
 pair_app
 wait_ui '^Needs you [(]3[)]$'
+if [[ ${T3_ANDROID_PILOT_PANELS:-} == panels || ${T3_ANDROID_PILOT_PANELS:-} == derived-panels ]]; then
+  source "$(dirname "$(realpath "$0")")/thread-panels.e2e.sh"
+  exit 0
+fi
 enable_gestures
 open_thread "$alpha"
 wait_ui 'Rehearsal 30'
@@ -398,16 +402,17 @@ start_step f
 composer_point
 device shell input tap "$composer_x" "$composer_y"
 wait_keyboard true
-wait_ui '^1 unanswered question$'
-snap f-square
-tap_match '^1 unanswered question$'
-wait_ui '^Unanswered in this thread$'
+dump
+if ui has 'unanswered question'; then die "legacy composer question indicator is visible"; fi
+wait_ui '^thread-status-bar$'
+tap_match '^thread-status-bar$'
+wait_ui '^Questions$'
 snap f-sheet
 wait_ui 'Approve Pilot Alpha[?]'
 tap_match 'Approve Pilot Alpha[?]' button
 wait_ui '^Approve Pilot Alpha[?]$'
-if ui has '^Unanswered in this thread$|^1 unanswered'; then
-  die "question did not jump into view and dismiss the sheet and count"
+if ui has '^Questions$|^1 unanswered'; then
+  die "question did not jump into view and dismiss the sheet"
 fi
 end_step
 

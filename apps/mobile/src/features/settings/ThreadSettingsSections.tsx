@@ -1,3 +1,4 @@
+import { useDeviceType } from "../../native/native-layout-metrics";
 import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
@@ -82,6 +83,7 @@ export function SettingsLabsRouteScreen() {
           description={gt("Group chats created when work resumes after a provider interruption.")}
         />
         <ComposerGesturesSection />
+        <InboxPanelsSection />
         <AgentFeedbackSection />
       </ScrollView>
     </SettingsScreen>
@@ -103,6 +105,25 @@ function ComposerGesturesSection() {
         }
         disabled={!AsyncResult.isSuccess(preferences)}
         onValueChange={(value) => void save({ composerGesturesEnabled: value })}
+      />
+    </SettingsSection>
+  );
+}
+
+function InboxPanelsSection() {
+  const gt = useGT();
+  const deviceType = useDeviceType();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const save = useAtomCommand(saveMobilePreferences);
+  if (deviceType !== "phone") return null;
+  return (
+    <SettingsSection>
+      <SettingsSwitchRow
+        icon="flask"
+        label={gt("Panels on inbox rows")}
+        value={AsyncResult.isSuccess(preferences) && preferences.value.inboxPanelsEnabled === true}
+        disabled={!AsyncResult.isSuccess(preferences)}
+        onValueChange={(value) => void save({ inboxPanelsEnabled: value })}
       />
     </SettingsSection>
   );
