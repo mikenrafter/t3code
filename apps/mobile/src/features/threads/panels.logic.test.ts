@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { orderThreadPanels, isPanelViewNavigation, radarPoint } from "./panels.logic";
+import { orderThreadPanels } from "@t3tools/client-runtime/thread-panels";
+
+import { isPanelViewNavigation, radarPoint } from "./panels.logic";
 
 describe("thread panels", () => {
   // WHY: The card and bar order must follow live placement data and keep hidden cards in the sheet.
