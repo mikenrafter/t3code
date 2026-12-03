@@ -1,7 +1,7 @@
 import { useTrackThreadQuestions } from "./useThreadQuestionBackBadge";
 import { ThreadStatusPanels } from "./ThreadStatusPanels";
-import type { ThreadPanel, ThreadPanelActions } from "./panels.types";
-import { threadPanelIsIdle } from "./panels.logic";
+import { threadPanelIsIdle } from "@t3tools/client-runtime/thread-panels";
+import type { ThreadPanelActions } from "./panels.types";
 import { inboxQuestionsForThread, inboxQuestionTarget } from "../home/questionInbox";
 import { AnswerSheet } from "../home/QuestionInboxShelf";
 import { questionInboxThreadsAtom } from "../../state/threads";
@@ -149,7 +149,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation, ThreadPanel } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,

@@ -1,4 +1,9 @@
-import type { OrchestrationV2WorkQueue, RuntimeRequestId } from "@t3tools/contracts";
+import {
+  waitingPanelIdleSince,
+  type OrchestrationV2WorkQueue,
+  type RuntimeRequestId,
+  type ThreadPanel,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
@@ -14,13 +19,9 @@ import { Sheet } from "../../components/ui/Sheet";
 import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import { useAppActive } from "../../lib/appState";
 import { questionUrgency, type MobileInboxQuestion } from "../home/questionInbox";
-import {
-  isPanelViewNavigation,
-  orderThreadPanels,
-  threadPanelAge,
-  THREAD_STATUS_BAR_HEIGHT,
-} from "./panels.logic";
-import type { ThreadPanel, ThreadPanelActions, ThreadPanelTarget } from "./panels.types";
+import { orderThreadPanels, threadPanelAge } from "@t3tools/client-runtime/thread-panels";
+import { isPanelViewNavigation, THREAD_STATUS_BAR_HEIGHT } from "./panels.logic";
+import type { ThreadPanelActions, ThreadPanelTarget } from "./panels.types";
 import {
   EstimateGraph,
   formatPanelTime,
@@ -151,7 +152,7 @@ function WrittenContent(props: { readonly panel: ThreadPanel; readonly now: numb
         </>
       );
     case "waiting":
-      return panel.data.label === "Idle" && !panel.data.expectEndAt ? (
+      return waitingPanelIdleSince(panel) !== undefined ? (
         <Text className="text-[15px] text-foreground">
           {gt("Nothing running · idle since {time}", {
             time: formatPanelTime(panel.data.startedAt),
@@ -208,7 +209,7 @@ function WrittenShort({
       : gt("~{time}", { time });
     if (idle) label = gt("{estimate} (paused)", { estimate: label });
   } else if (panel.kind === "waiting") {
-    if (panel.data.label === "Idle" && !panel.data.expectEndAt) {
+    if (waitingPanelIdleSince(panel) !== undefined) {
       icon = "◌";
       label = gt("Idle · {age}", {
         age: ageLabel(gt, DateTime.toEpochMillis(panel.data.startedAt), now),

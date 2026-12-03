@@ -1,4 +1,7 @@
-import type { ThreadPanel } from "./panels.types";
+import type { ThreadPanelActions } from "./panels.types";
+import { AsyncResult } from "effect/reactivity";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -72,7 +75,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
@@ -393,11 +396,28 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
-  const panelThread:
-    | (NonNullable<typeof selectedThreadDetail>["thread"] & {
-        readonly panels?: readonly ThreadPanel[];
-      })
-    | undefined = selectedThreadDetail?.thread;
+  const panelConnection = usePreparedConnection(selectedThread?.environmentId ?? null);
+  const obtainPanelView = useAtomCommand(orchestrationEnvironment.threadPanelViewUrl, {
+    reportFailure: false,
+  });
+  const removePanel = useAtomCommand(orchestrationEnvironment.removeThreadPanel, {
+    reportFailure: false,
+  });
+  const panelActions: ThreadPanelActions | undefined = Option.isSome(panelConnection)
+    ? {
+        viewUrl: async ({ environmentId, threadId, key }) => {
+          const result = await obtainPanelView({ environmentId, input: { threadId, key } });
+          if (!AsyncResult.isSuccess(result)) throw squashAtomCommandFailure(result);
+          const uri = resolveAssetUrl(panelConnection.value.httpBaseUrl, result.value.relativeUrl);
+          if (uri === null) throw new Error("Invalid thread panel view URL");
+          return uri;
+        },
+        remove: async ({ environmentId, threadId, key }) => {
+          const result = await removePanel({ environmentId, input: { threadId, key } });
+          if (!AsyncResult.isSuccess(result)) throw squashAtomCommandFailure(result);
+        },
+      }
+    : undefined;
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -1079,7 +1099,8 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        panels={panelThread?.panels}
+        panels={selectedThreadDetail?.thread.panels}
+        panelActions={panelActions}
         contentPresentation={contentPresentation}
         screenTone={connectionTone(
           routeConnectionState,

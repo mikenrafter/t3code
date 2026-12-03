@@ -6,7 +6,7 @@ import Svg, { Circle, Line, Polygon, Rect } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { radarPoint } from "./panels.logic";
-import type { EstimateData, ReviewData, WaitingData } from "./panels.types";
+import type { EstimateData, ReviewData, WaitingData } from "@t3tools/contracts";
 
 export const panelColors = {
   questions: "#ff8a65",

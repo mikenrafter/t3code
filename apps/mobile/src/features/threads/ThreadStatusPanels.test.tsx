@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { ThreadPanel } from "./panels.types";
+import type { ThreadPanel } from "@t3tools/contracts";
 import { ThreadStatusPanels } from "./ThreadStatusPanels";
 
 const native = vi.hoisted(() => ({

@@ -3,8 +3,8 @@ import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { orderThreadPanels, threadPanelIsIdle } from "./panels.logic";
-import type { ThreadPanelShell } from "./panels.types";
+import type { ThreadPanelShell } from "@t3tools/contracts";
+import { orderThreadPanels, threadPanelIsIdle } from "@t3tools/client-runtime/thread-panels";
 import { panelColors } from "./ThreadPanelGraphs";
 
 const idleColor = "#6d6d73";

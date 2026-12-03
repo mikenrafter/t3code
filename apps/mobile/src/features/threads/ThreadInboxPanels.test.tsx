@@ -3,7 +3,7 @@ import { act, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { ThreadPanelShell } from "./panels.types";
+import type { ThreadPanelShell } from "@t3tools/contracts";
 import { ThreadInboxPanels } from "./ThreadInboxPanels";
 
 vi.mock("gt-react-native", () => ({
