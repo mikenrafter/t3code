@@ -1,7 +1,10 @@
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { mobilePreferencesAtom } from "../../state/preferences";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenHost } from "./ThreadScreenHost";
 
@@ -10,6 +13,19 @@ const screen = vi.hoisted(() => ({
   props: null as null | Record<string, unknown>,
 }));
 
+vi.mock("../../state/preferences", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    mobilePreferencesAtom: Atom.make(
+      AsyncResult.success<{ composerGesturesEnabled?: boolean }>({}),
+    ),
+  };
+});
+vi.mock("./composerGestures/ComposerGestureViewport", () => ({
+  ComposerGestureViewport: ({ children }: { children: ReactNode }) => (
+    <div data-gesture-viewport>{children}</div>
+  ),
+}));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -24,6 +40,8 @@ vi.mock("./ThreadDetailScreen", () => ({
   },
 }));
 
+const threadSource = { lineage: { relationshipToParent: null } };
+
 function Controller(props: {
   readonly title: string;
   readonly feed: ReadonlyArray<string>;
@@ -34,7 +52,11 @@ function Controller(props: {
     <ThreadScreenBinding
       header={<h1>{props.title}</h1>}
       {...({
-        selectedThread: { environmentId: "env", id: props.threadId ?? "a" },
+        selectedThread: {
+          environmentId: "env",
+          id: props.threadId ?? "a",
+          source: threadSource,
+        },
         selectedThreadFeed: props.feed,
         onSendMessage: props.onSendMessage,
       } as unknown as ThreadDetailScreenProps)}
@@ -44,6 +66,7 @@ function Controller(props: {
 
 describe("ThreadScreenHost", () => {
   it("re-renders the thread screen only when its data changes", () => {
+    screen.renders = 0;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     const container = document.createElement("div");
@@ -100,5 +123,37 @@ describe("ThreadScreenHost", () => {
     expect(sendOnA()).toBe("from a");
     const sendOnB = screen.props!.onSendMessage as () => string;
     expect(sendOnB()).toBe("from b");
+  });
+
+  it("mounts the composer gesture viewport only after the lab is enabled", () => {
+    // # catches: a default or persisted false preference that mounts the gesture viewport
+    // # reaches: the live thread outlet before and after changing the device preference
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <ThreadScreenHost>
+            <Controller title="Thread A" feed={[]} onSendMessage={() => "sent"} />
+          </ThreadScreenHost>
+        </RegistryContext.Provider>,
+      ),
+    );
+    expect(container.querySelector("[data-gesture-viewport]")).toBeNull();
+    expect(container.querySelector("h1")?.textContent).toBe("Thread A");
+
+    const preferences = mobilePreferencesAtom as Atom.Writable<
+      AsyncResult.AsyncResult<{ composerGesturesEnabled?: boolean }>
+    >;
+    act(() => registry.set(preferences, AsyncResult.success({ composerGesturesEnabled: true })));
+    expect(container.querySelector("[data-gesture-viewport] h1")?.textContent).toBe("Thread A");
+
+    act(() => registry.set(preferences, AsyncResult.success({ composerGesturesEnabled: false })));
+    expect(container.querySelector("[data-gesture-viewport]")).toBeNull();
   });
 });

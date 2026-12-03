@@ -5824,5 +5824,11 @@
   "ad780769d8cfeeea": "Abre a thread. Toque e segure ou deslize para a esquerda para mostrar os chats relacionados.",
   "c3627cba9d1d69f4": "Solte para mostrar os chats",
   "2a1419da20c2bb27": "Na fila",
-  "cca8f6a85101a330": "Fila de tarefas, {done} de {total} concluídas, {status}"
+  "cca8f6a85101a330": "Fila de tarefas, {done} de {total} concluídas, {status}",
+  "4c4e3c2ea34d7c0f": "Gestos na caixa de mensagem",
+  "4e50fce2dd5a30d7": "Toque e segure a caixa de mensagem e arraste para percorrer as mensagens ou trocar de conversa.",
+  "01f1b7ea80a6d537": "Sua resposta",
+  "88235ad1c40b3c73": "Grupo mais antigo na tela. Arraste para baixo para voltar ou solte e segure de novo para ir mais longe.",
+  "8d2bf69694db8871": "Fim",
+  "bcc9a4b1c42d2680": "Início"
 }

@@ -1,13 +1,20 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react-native";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
   useContext,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { View } from "react-native";
 
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { ComposerGestureViewport } from "./composerGestures/ComposerGestureViewport";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
@@ -114,16 +121,47 @@ const ThreadScreenContext = createContext<ReturnType<typeof createThreadScreenSt
 function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const gestureListRef = useRef<LegendListRef>(null);
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
-  return (
+  const gestureThreadKey =
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.composerGesturesEnabled === true &&
+    screenProps !== null &&
+    (screenProps.showContent ?? true) &&
+    !screenProps.draftMode &&
+    !isProviderNativeSubagentThread(screenProps.selectedThread.source)
+      ? threadKey(screenProps)
+      : null;
+  const screen = (
     <>
       {content.header}
       <ScreenContent surface="canvas">
-        {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
+        {screenProps === null ? (
+          fallback
+        ) : (
+          <ThreadDetailScreen
+            {...screenProps}
+            gestureListRef={gestureThreadKey === null ? undefined : gestureListRef}
+          />
+        )}
       </ScreenContent>
     </>
+  );
+  return gestureThreadKey !== null && AsyncResult.isSuccess(preferences) ? (
+    <ComposerGestureViewport
+      key={gestureThreadKey}
+      threadKey={gestureThreadKey}
+      workingShelfEnabled={preferences.value.workingShelfEnabled !== false}
+      listRef={gestureListRef}
+      history={screenProps?.historyControls}
+    >
+      {screen}
+    </ComposerGestureViewport>
+  ) : (
+    screen
   );
 }
 

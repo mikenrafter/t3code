@@ -5824,5 +5824,11 @@
   "ad780769d8cfeeea": "Abre el hilo. Mantén pulsado o desliza hacia la izquierda para mostrar los chats relacionados.",
   "c3627cba9d1d69f4": "Suelta para mostrar los chats",
   "2a1419da20c2bb27": "En cola",
-  "cca8f6a85101a330": "Cola de tareas, {done} de {total} completadas, {status}"
+  "cca8f6a85101a330": "Cola de tareas, {done} de {total} completadas, {status}",
+  "4c4e3c2ea34d7c0f": "Gestos en el cuadro de mensaje",
+  "4e50fce2dd5a30d7": "Mantén pulsado el cuadro de mensaje y arrástralo para recorrer los mensajes o cambiar de chat.",
+  "01f1b7ea80a6d537": "Tu respuesta",
+  "88235ad1c40b3c73": "Grupo más antiguo en pantalla. Arrastra hacia abajo para volver, o suelta y mantén pulsado de nuevo para seguir.",
+  "8d2bf69694db8871": "Fin",
+  "bcc9a4b1c42d2680": "Inicio"
 }

@@ -5830,5 +5830,11 @@
   "ad780769d8cfeeea": "Öppnar tråden. Tryck och håll ned eller svep åt vänster för att visa relaterade chattar.",
   "c3627cba9d1d69f4": "Släpp för att visa chattarna",
   "2a1419da20c2bb27": "I kö",
-  "cca8f6a85101a330": "Uppgiftskö, {done} av {total} klara, {status}"
+  "cca8f6a85101a330": "Uppgiftskö, {done} av {total} klara, {status}",
+  "4c4e3c2ea34d7c0f": "Gester i meddelandefältet",
+  "4e50fce2dd5a30d7": "Håll ned meddelandefältet och dra för att bläddra bland meddelanden eller byta chatt.",
+  "01f1b7ea80a6d537": "Ditt svar",
+  "88235ad1c40b3c73": "Den äldsta gruppen på skärmen. Dra nedåt för att gå tillbaka, eller släpp och håll ned igen för att gå längre.",
+  "8d2bf69694db8871": "Slut",
+  "bcc9a4b1c42d2680": "Början"
 }

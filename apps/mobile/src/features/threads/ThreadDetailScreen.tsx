@@ -410,7 +410,11 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
-export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
+export function ThreadDetailScreen(
+  props: ThreadDetailScreenProps & {
+    readonly gestureListRef?: React.RefObject<LegendListRef | null> | undefined;
+  },
+) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
@@ -426,6 +430,7 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
 
 function ThreadDetailBody(
   props: ThreadDetailScreenProps & {
+    readonly gestureListRef?: React.RefObject<LegendListRef | null> | undefined;
     statusRequests: Record<string, BackgroundWorkStopRequest | undefined>;
     setStatusRequests: React.Dispatch<
       React.SetStateAction<Record<string, BackgroundWorkStopRequest | undefined>>
@@ -583,7 +588,8 @@ function ThreadDetailBody(
     const frame = requestAnimationFrame(() => composerEditorRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
-  const listRef = useRef<LegendListRef>(null);
+  const defaultListRef = useRef<LegendListRef>(null);
+  const listRef = props.gestureListRef ?? defaultListRef;
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.

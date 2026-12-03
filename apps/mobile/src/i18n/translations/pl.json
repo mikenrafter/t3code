@@ -5832,5 +5832,11 @@
   "ad780769d8cfeeea": "Otwiera wątek. Naciśnij i przytrzymaj lub przesuń w lewo, aby wyświetlić powiązane czaty.",
   "c3627cba9d1d69f4": "Puść, aby wyświetlić czaty",
   "2a1419da20c2bb27": "W kolejce",
-  "cca8f6a85101a330": "Kolejka zadań, ukończono {done} z {total}, {status}"
+  "cca8f6a85101a330": "Kolejka zadań, ukończono {done} z {total}, {status}",
+  "4c4e3c2ea34d7c0f": "Gesty w polu wiadomości",
+  "4e50fce2dd5a30d7": "Naciśnij i przytrzymaj pole wiadomości, a następnie przeciągnij, aby przeglądać wiadomości lub zmieniać czaty.",
+  "01f1b7ea80a6d537": "Twoja odpowiedź",
+  "88235ad1c40b3c73": "Najstarsza grupa na ekranie. Przeciągnij w dół, aby wrócić, albo puść i przytrzymaj ponownie, aby przejść dalej.",
+  "8d2bf69694db8871": "Koniec",
+  "bcc9a4b1c42d2680": "Początek"
 }

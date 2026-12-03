@@ -5832,5 +5832,11 @@
   "ad780769d8cfeeea": "Opens the thread. Touch and hold or swipe left to show related chats.",
   "c3627cba9d1d69f4": "Release to show chats",
   "2a1419da20c2bb27": "Queued",
-  "cca8f6a85101a330": "Work queue, {done} of {total} done, {status}"
+  "cca8f6a85101a330": "Work queue, {done} of {total} done, {status}",
+  "4c4e3c2ea34d7c0f": "Composer gestures",
+  "4e50fce2dd5a30d7": "Hold and drag the message box to scrub messages or switch chats.",
+  "01f1b7ea80a6d537": "Your answer",
+  "88235ad1c40b3c73": "Oldest group on screen. Drag down to go back, or let go and hold again to go further.",
+  "8d2bf69694db8871": "End",
+  "bcc9a4b1c42d2680": "Start"
 }

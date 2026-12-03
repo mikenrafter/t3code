@@ -1,3 +1,7 @@
+import {
+  ComposerGestureTarget,
+  useComposerGestureControls,
+} from "./composerGestures/ComposerGestureTarget";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -475,6 +479,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     messages,
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
+  const gestureControls = useComposerGestureControls();
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
@@ -1003,7 +1008,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     insertPaste();
                   }}
                   placeholder={props.placeholder}
-                  onFocus={handleFocus}
+                  onFocus={() => {
+                    gestureControls?.onFocus();
+                    handleFocus();
+                  }}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>
                     void handleSend(
@@ -1024,6 +1032,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     color: foregroundColor,
                   }}
                 />
+                {gestureControls &&
+                !isExpanded &&
+                !props.hidden &&
+                !isSubmissionLocked &&
+                !showsCompactDictation ? (
+                  <ComposerGestureTarget
+                    controls={gestureControls}
+                    onFocus={() => inputRef.current?.focus()}
+                  />
+                ) : null}
               </Animated.View>
               {!isExpanded && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">

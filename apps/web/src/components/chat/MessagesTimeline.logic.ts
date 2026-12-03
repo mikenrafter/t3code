@@ -1,3 +1,8 @@
+import {
+  timelineMinimapNaturalHeight,
+  TIMELINE_MINIMAP_MIN_ROOM_REM,
+  TIMELINE_MINIMAP_RESERVED_ROOM_REM,
+} from "@t3tools/shared/timelineMinimapGeometry";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
@@ -315,12 +320,8 @@ export function workEntryIsVisibleInGroup(
     !workEntryIndicatesToolNeutralStatus(entry)
   );
 }
-const TIMELINE_MINIMAP_ITEM_SPACING = 8;
 export const TIMELINE_MINIMAP_MIN_ITEMS = 2;
 export const TIMELINE_MINIMAP_TARGET_OFFSET = 24;
-// Relative to the timeline, not the viewport, so an open terminal shrinks the rail and
-// endpoint previews (centered on their strip) still fit above and below it.
-const TIMELINE_MINIMAP_MAX_HEIGHT_CSS = "max(4rem, calc(100% - 14.75rem))";
 const TIMELINE_MINIMAP_PERSISTENT_GUTTER = 48;
 
 export interface WorkGroupScrollAnchor {
@@ -374,8 +375,7 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
 }
 
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
-  const naturalHeight = Math.max(1, (itemCount - 1) * TIMELINE_MINIMAP_ITEM_SPACING);
-  return `min(${naturalHeight}px, ${TIMELINE_MINIMAP_MAX_HEIGHT_CSS})`;
+  return `min(${timelineMinimapNaturalHeight(itemCount)}px, max(${TIMELINE_MINIMAP_MIN_ROOM_REM}rem, calc(100% - ${TIMELINE_MINIMAP_RESERVED_ROOM_REM}rem)))`;
 }
 
 export function resolveTimelineMinimapTopPercent(index: number, itemCount: number): number {

@@ -81,9 +81,30 @@ export function SettingsLabsRouteScreen() {
           setting="recoveryChatsEnabled"
           description={gt("Group chats created when work resumes after a provider interruption.")}
         />
+        <ComposerGesturesSection />
         <AgentFeedbackSection />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function ComposerGesturesSection() {
+  const gt = useGT();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const save = useAtomCommand(saveMobilePreferences);
+  return (
+    <SettingsSection>
+      <SettingsSwitchRow
+        icon="arrow.left.arrow.right"
+        label={gt("Composer gestures")}
+        subtitle={gt("Hold and drag the message box to scrub messages or switch chats.")}
+        value={
+          AsyncResult.isSuccess(preferences) && preferences.value.composerGesturesEnabled === true
+        }
+        disabled={!AsyncResult.isSuccess(preferences)}
+        onValueChange={(value) => void save({ composerGesturesEnabled: value })}
+      />
+    </SettingsSection>
   );
 }
 
