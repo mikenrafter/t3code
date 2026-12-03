@@ -2388,17 +2388,18 @@ function shellFromState(input: {
     ...(input.state.thread.panels === undefined
       ? {}
       : {
-          panels: input.state.thread.panels.map((panel) => ({
-            key: panel.key,
-            kind: panel.kind,
-            source: panel.source,
-            short: panel.short,
-            placement: panel.placement,
-            updatedAt: panel.updatedAt,
-            ...(waitingPanelIdleSince(panel) === undefined
-              ? {}
-              : { idleSince: waitingPanelIdleSince(panel) }),
-          })),
+          panels: input.state.thread.panels.map((panel) => {
+            const idleSince = waitingPanelIdleSince(panel);
+            return {
+              key: panel.key,
+              kind: panel.kind,
+              source: panel.source,
+              short: panel.short,
+              placement: panel.placement,
+              updatedAt: panel.updatedAt,
+              ...(idleSince === undefined ? {} : { idleSince }),
+            };
+          }),
         }),
     ...(input.state.thread.workQueue === undefined
       ? {}
