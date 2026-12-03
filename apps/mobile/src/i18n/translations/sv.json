@@ -5828,5 +5828,7 @@
   "8271f766881d3a81": "Visa relaterade chattar",
   "23dc0aaa5b00cc60": "Döljer relaterade chattar. Tryck och håll ned för att se trådens åtgärder.",
   "ad780769d8cfeeea": "Öppnar tråden. Tryck och håll ned eller svep åt vänster för att visa relaterade chattar.",
-  "c3627cba9d1d69f4": "Släpp för att visa chattarna"
+  "c3627cba9d1d69f4": "Släpp för att visa chattarna",
+  "2a1419da20c2bb27": "I kö",
+  "cca8f6a85101a330": "Uppgiftskö, {done} av {total} klara, {status}"
 }

@@ -5828,5 +5828,7 @@
   "8271f766881d3a81": "Zugehörige Chats anzeigen",
   "23dc0aaa5b00cc60": "Blendet zugehörige Chats aus. Gedrückt halten für Thread-Aktionen.",
   "ad780769d8cfeeea": "Öffnet den Thread. Gedrückt halten oder nach links wischen, um zugehörige Chats anzuzeigen.",
-  "c3627cba9d1d69f4": "Loslassen, um Chats anzuzeigen"
+  "c3627cba9d1d69f4": "Loslassen, um Chats anzuzeigen",
+  "2a1419da20c2bb27": "In der Warteschlange",
+  "cca8f6a85101a330": "Aufgabenliste, {done} von {total} erledigt, {status}"
 }

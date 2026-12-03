@@ -36,7 +36,9 @@ export function AsyncQuestionCard(props: {
         </View>
         {item.questions.map((question) => (
           <View key={question.id} className="gap-1">
-            <Text className="font-sans text-sm font-medium text-foreground">{question.question}</Text>
+            <Text className="font-sans text-sm font-medium text-foreground">
+              {question.question}
+            </Text>
             {question.default !== undefined ? (
               <Text className="font-sans text-xs text-foreground-muted">
                 {gt("Default: {answer}", { answer: question.default })}
@@ -65,7 +67,8 @@ export function AsyncQuestionCard(props: {
         >
           {waiting ? gt("Waiting on you") : item.questionAnswer ? gt("Answered") : gt("Closed")}
         </Text>
-        {waiting && (item.responseMode === "message" || isAsyncQuestionRequestId(item.requestId)) ? (
+        {waiting &&
+        (item.responseMode === "message" || isAsyncQuestionRequestId(item.requestId)) ? (
           <Text className="text-xs text-foreground-muted">{gt("Agent continues")}</Text>
         ) : null}
       </View>
@@ -94,32 +97,90 @@ const queueIcons = {
   todo: "circle",
 } as const;
 
-export function ThreadWorkQueue(props: {
+type WorkQueueItem = OrchestrationV2WorkQueue["items"][number];
+type QuestionOpener = ((requestId: RuntimeRequestId) => boolean) | undefined;
+
+/** A waiting item whose question has closed counts as done; without a resolver, items keep their stored status. */
+function resolveQueueItem(item: WorkQueueItem, canOpenQuestion: QuestionOpener) {
+  const canOpen =
+    item.requestId !== undefined &&
+    canOpenQuestion !== undefined &&
+    canOpenQuestion(item.requestId);
+  const closedQuestion =
+    item.status === "waiting_on_owner" &&
+    item.requestId !== undefined &&
+    canOpenQuestion !== undefined &&
+    !canOpen;
+  return {
+    canOpen,
+    closedQuestion,
+    status: closedQuestion ? ("done" as const) : item.status,
+  };
+}
+
+export interface WorkQueueSummary {
+  readonly done: number;
+  readonly total: number;
+  /** The first item in progress; null when none is. */
+  readonly current: string | null;
+  /** True when every unfinished item waits on the owner. */
+  readonly onlyWaiting: boolean;
+  /** Waiting items whose question can still be opened. */
+  readonly needsYou: number;
+}
+
+export function summarizeWorkQueue(
+  queue: OrchestrationV2WorkQueue,
+  canOpenQuestion: QuestionOpener,
+): WorkQueueSummary {
+  let done = 0;
+  let needsYou = 0;
+  let unfinished = 0;
+  let waiting = 0;
+  let current: string | null = null;
+  for (const item of queue.items) {
+    const { canOpen, status } = resolveQueueItem(item, canOpenQuestion);
+    if (status === "done") {
+      done += 1;
+      continue;
+    }
+    unfinished += 1;
+    if (status === "waiting_on_owner") waiting += 1;
+    if (canOpen) needsYou += 1;
+    if (status === "doing" && current === null) current = item.text;
+  }
+  return {
+    done,
+    total: queue.items.length,
+    current,
+    onlyWaiting: unfinished > 0 && waiting === unfinished,
+    needsYou,
+  };
+}
+
+export function WorkQueueRows(props: {
   readonly queue: OrchestrationV2WorkQueue;
-  readonly canOpenQuestion: (requestId: RuntimeRequestId) => boolean;
-  readonly onOpenQuestion: (requestId: RuntimeRequestId) => void;
+  readonly canOpenQuestion?: QuestionOpener;
+  readonly onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
 }) {
   const gt = useGT();
-  const done = props.queue.items.filter(({ status }) => status === "done").length;
   const labels = {
     done: gt("Done"),
     doing: gt("In progress"),
     waiting_on_owner: gt("Waiting on you"),
     todo: gt("To do"),
   };
+  const { onOpenQuestion } = props;
   return (
-    <View className="mb-3 gap-2 rounded-2xl border border-border bg-card p-3">
-      <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-sm font-t3-bold text-foreground">{gt("Work queue")}</Text>
-        <Text className="text-xs text-foreground-muted">
-          {gt("{done} of {total}", { done: String(done), total: String(props.queue.items.length) })}
-        </Text>
-      </View>
-      {props.queue.items.map(({ id, text, status: storedStatus, requestId }) => {
-        const canOpen = requestId !== undefined && props.canOpenQuestion(requestId);
-        const closedQuestion =
-          storedStatus === "waiting_on_owner" && requestId !== undefined && !canOpen;
-        const status = closedQuestion ? "done" : storedStatus;
+    <>
+      {props.queue.items.map((item) => {
+        const { id, text, requestId } = item;
+        const {
+          canOpen: canOpenRow,
+          closedQuestion,
+          status,
+        } = resolveQueueItem(item, props.canOpenQuestion);
+        const canOpen = canOpenRow && onOpenQuestion !== undefined;
         const content = (
           <>
             <SymbolView
@@ -155,12 +216,12 @@ export function ThreadWorkQueue(props: {
             )}
           </>
         );
-        return canOpen ? (
+        return canOpen && requestId !== undefined ? (
           <Pressable
             key={id}
             className="flex-row items-center gap-2 py-1"
             accessibilityRole="button"
-            onPress={() => props.onOpenQuestion(requestId)}
+            onPress={() => onOpenQuestion(requestId)}
           >
             {content}
           </Pressable>
@@ -170,6 +231,30 @@ export function ThreadWorkQueue(props: {
           </View>
         );
       })}
+    </>
+  );
+}
+
+export function ThreadWorkQueue(props: {
+  readonly queue: OrchestrationV2WorkQueue;
+  readonly canOpenQuestion: (requestId: RuntimeRequestId) => boolean;
+  readonly onOpenQuestion: (requestId: RuntimeRequestId) => void;
+}) {
+  const gt = useGT();
+  const done = props.queue.items.filter(({ status }) => status === "done").length;
+  return (
+    <View className="mb-3 gap-2 rounded-2xl border border-border bg-card p-3">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-sm font-t3-bold text-foreground">{gt("Work queue")}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {gt("{done} of {total}", { done: String(done), total: String(props.queue.items.length) })}
+        </Text>
+      </View>
+      <WorkQueueRows
+        queue={props.queue}
+        canOpenQuestion={props.canOpenQuestion}
+        onOpenQuestion={props.onOpenQuestion}
+      />
     </View>
   );
 }

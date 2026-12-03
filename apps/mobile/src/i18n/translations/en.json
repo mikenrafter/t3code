@@ -5830,5 +5830,7 @@
   "8271f766881d3a81": "Show related chats",
   "23dc0aaa5b00cc60": "Hides related chats. Touch and hold for thread actions.",
   "ad780769d8cfeeea": "Opens the thread. Touch and hold or swipe left to show related chats.",
-  "c3627cba9d1d69f4": "Release to show chats"
+  "c3627cba9d1d69f4": "Release to show chats",
+  "2a1419da20c2bb27": "Queued",
+  "cca8f6a85101a330": "Work queue, {done} of {total} done, {status}"
 }

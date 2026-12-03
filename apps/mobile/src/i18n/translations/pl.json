@@ -5830,5 +5830,7 @@
   "8271f766881d3a81": "Pokaż powiązane czaty",
   "23dc0aaa5b00cc60": "Ukrywa powiązane czaty. Naciśnij i przytrzymaj, aby wyświetlić działania wątku.",
   "ad780769d8cfeeea": "Otwiera wątek. Naciśnij i przytrzymaj lub przesuń w lewo, aby wyświetlić powiązane czaty.",
-  "c3627cba9d1d69f4": "Puść, aby wyświetlić czaty"
+  "c3627cba9d1d69f4": "Puść, aby wyświetlić czaty",
+  "2a1419da20c2bb27": "W kolejce",
+  "cca8f6a85101a330": "Kolejka zadań, ukończono {done} z {total}, {status}"
 }

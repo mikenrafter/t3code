@@ -5822,5 +5822,7 @@
   "8271f766881d3a81": "Afficher les discussions associées",
   "23dc0aaa5b00cc60": "Masque les discussions associées. Maintenez le doigt appuyé pour accéder aux actions du fil.",
   "ad780769d8cfeeea": "Ouvre le fil. Maintenez le doigt appuyé ou balayez vers la gauche pour afficher les discussions associées.",
-  "c3627cba9d1d69f4": "Relâchez pour afficher les discussions"
+  "c3627cba9d1d69f4": "Relâchez pour afficher les discussions",
+  "2a1419da20c2bb27": "En file d’attente",
+  "cca8f6a85101a330": "File de tâches, {done} terminées sur {total}, {status}"
 }

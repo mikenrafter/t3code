@@ -5822,5 +5822,7 @@
   "8271f766881d3a81": "Mostrar chats relacionados",
   "23dc0aaa5b00cc60": "Oculta los chats relacionados. Mantén pulsado para ver las acciones del hilo.",
   "ad780769d8cfeeea": "Abre el hilo. Mantén pulsado o desliza hacia la izquierda para mostrar los chats relacionados.",
-  "c3627cba9d1d69f4": "Suelta para mostrar los chats"
+  "c3627cba9d1d69f4": "Suelta para mostrar los chats",
+  "2a1419da20c2bb27": "En cola",
+  "cca8f6a85101a330": "Cola de tareas, {done} de {total} completadas, {status}"
 }

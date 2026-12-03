@@ -1167,18 +1167,27 @@ export function messageFoldRunId(
   entryId: string,
   presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
 ): RunId | null {
+  return entryFoldRunId(feed, (entry) => entry.id === entryId, presented);
+}
+
+/** The key of the run fold that hides the first feed entry `matches` selects; see `messageFoldRunId`. */
+export function entryFoldRunId(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  matches: (entry: ThreadFeedEntry) => boolean,
+  presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
+): RunId | null {
   let runlessKey: RunId | null = null;
   const lastSteerIdByRunId = new Map<RunId, string>();
   for (const entry of feed) {
-    if (entry.type !== "message") continue;
-    if (entry.message.role === "user") {
-      if (entry.id === entryId) return null;
+    if (entry.type === "message" && entry.message.role === "user") {
+      if (matches(entry)) return null;
       if (isSteerMessage(entry.message) && entry.message.runId != null) {
         lastSteerIdByRunId.set(entry.message.runId, entry.id);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
-    } else if (entry.id === entryId) {
-      const runId = entry.message.runId ?? runlessKey;
+    } else if (matches(entry)) {
+      const ownRunId = entry.type === "message" ? entry.message.runId : entry.runId;
+      const runId = ownRunId ?? runlessKey;
       const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
       if (runId === null || steerId === undefined) return runId;
       // Tool visibility can drop all output before the steer, leaving no split.
