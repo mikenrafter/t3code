@@ -95,7 +95,7 @@ with sqlite3.connect(base / "userdata" / "statev2.sqlite") as db:
                       open=1)),
             )
             thread["panels"] = []
-            for kind, source, title, short, heading, order, bar, inbox, payload in panel_specs:
+            for kind, source, panel_title, short, heading, order, bar, inbox, payload in panel_specs:
                 path = workspace / f"{thread_id}-{kind}.html"
                 path.write_text(
                     f'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -110,7 +110,7 @@ with sqlite3.connect(base / "userdata" / "statev2.sqlite") as db:
                     realpath=str(path.resolve()), dev=str(stat.st_dev), ino=str(stat.st_ino),
                 )
                 thread["panels"].append(dict(
-                    kind=kind, key=kind, source=source, title=title, short=short, data=payload,
+                    kind=kind, key=kind, source=source, title=panel_title, short=short, data=payload,
                     updatedAt=time_at(0 if number == 0 else -41), html=dict(path=str(path)),
                     placement=dict(order=order, bar=bar, inbox=inbox),
                 ))

@@ -798,6 +798,8 @@ export function HomeScreen(props: HomeScreenProps) {
     searchQuery: props.searchQuery,
     selectedThreadKey,
     threadSearchMatchByKey,
+    showInboxPanels,
+    deviceType,
     workingShelfEnabled,
     expandedRecoveryGroups,
     recoveryHint,
