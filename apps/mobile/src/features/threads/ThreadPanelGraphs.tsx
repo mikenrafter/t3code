@@ -1,3 +1,4 @@
+/* oxlint-disable react/no-array-index-key -- Chart marks follow their position in the axis, round or marker series. */
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
