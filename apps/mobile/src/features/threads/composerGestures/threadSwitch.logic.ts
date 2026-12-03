@@ -50,6 +50,11 @@ export function rebaseThreadSwitch(
   };
 }
 
+export function threadIndex(position: number, count: number): number {
+  "worklet";
+  return ((position % count) + count) % count;
+}
+
 export function moveThreadSwitch(
   state: ThreadSwitchState,
   translationX: number,
@@ -80,11 +85,6 @@ export function moveThreadSwitch(
 }
 
 export const THREAD_LOOP_GAP = 84;
-
-export function threadIndex(position: number, count: number): number {
-  "worklet";
-  return ((position % count) + count) % count;
-}
 
 export function threadSwitchOffset(track: ThreadSwitchTrack, position: number): number {
   "worklet";
