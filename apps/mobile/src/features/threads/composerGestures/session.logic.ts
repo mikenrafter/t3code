@@ -27,7 +27,7 @@ type ComposerGestureEffect =
   | "focus"
   | "medium"
   | "start-scrub"
-  | "start-switch"
+  | { readonly type: "start-switch"; readonly at: number }
   | "end-scrub"
   | "end-switch";
 

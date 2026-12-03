@@ -1,4 +1,7 @@
-export type ScrubRow = "user" | "answer" | "agent" | "tool";
+export interface ScrubRow {
+  readonly id: string;
+  readonly kind: "user" | "answer" | "agent" | "tool";
+}
 
 interface VerticalBounds {
   readonly top: number;
@@ -13,12 +16,13 @@ interface ScrubRange {
   readonly first: number;
   readonly stop: number;
   readonly end: number;
+  readonly requestOlderHistory?: true;
 }
 
 interface ScrubState {
   readonly rows: readonly ScrubRow[];
   readonly range: ScrubRange;
-  readonly selected: number;
+  readonly selectedId: string | undefined;
   readonly step: number;
   readonly carry: number;
   readonly holdingStop: boolean;
@@ -28,6 +32,7 @@ export function findScrubRange(
   _rows: readonly ScrubRow[],
   _measuredRows: readonly VisibleRow[],
   _viewport: VerticalBounds,
+  _hasOlderHistory = false,
 ): ScrubRange | null {
   return null;
 }
@@ -37,7 +42,11 @@ export function startScrub(
   range: ScrubRange,
   _fingerRoom: number,
 ): ScrubState {
-  return { rows, range, selected: range.first, step: 0, carry: 0, holdingStop: false };
+  return { rows, range, selectedId: rows[range.first]?.id, step: 0, carry: 0, holdingStop: false };
+}
+
+export function rebaseScrub(state: ScrubState, _rows: readonly ScrubRow[]): ScrubState {
+  return state;
 }
 
 export function moveScrub(
@@ -45,7 +54,7 @@ export function moveScrub(
   _deltaTowardOlder: number,
 ): {
   readonly state: ScrubState;
-  readonly steps: readonly { readonly index: number; readonly haptic: "selection" | "rigid" }[];
+  readonly steps: readonly { readonly messageId: string; readonly haptic: "selection" | "rigid" }[];
 } {
   return { state, steps: [] };
 }

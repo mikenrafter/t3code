@@ -21,8 +21,16 @@ function replayEffects(inputs: Parameters<typeof replay>[0]) {
 }
 
 it("arms at 200 ms unless the finger crossed the slop, and focuses on a tap or held release", () => {
-  // catches: early arming, an inclusive 8 px cancellation, or focusing after scroll intent
-  // reaches: updateComposerGesture with timestamps on both sides of hold and slop
+  // # catches: early arming, per-axis slop, keeping a canceled press captured, or focusing on cancel
+  // # reaches: when an ordinary press taps, holds, crosses diagonal slop, or is canceled
+  const canceledBySlop = replay([
+    { type: "down", at: 0 },
+    { type: "move", at: 120, translationX: 6, translationY: 6 },
+    { type: "hold", at: 200 },
+    { type: "up", at: 250 },
+  ]);
+
+  expect.soft(canceledBySlop[1]?.handling).toBe("native");
   expect([
     replayEffects([
       { type: "down", at: 0 },
@@ -35,23 +43,24 @@ it("arms at 200 ms unless the finger crossed the slop, and focuses on a tap or h
       { type: "hold", at: 200 },
       { type: "up", at: 250 },
     ]),
+    canceledBySlop.map(({ effects }) => effects),
     replayEffects([
       { type: "down", at: 0 },
-      { type: "move", at: 120, translationX: 0, translationY: 9 },
       { type: "hold", at: 200 },
-      { type: "up", at: 250 },
+      { type: "cancel", at: 250 },
     ]),
   ]).toEqual([
     [[], ["focus"]],
     [[], [], [], ["medium"], ["focus"]],
     [[], [], [], []],
+    [[], ["medium"], []],
   ]);
 });
 
 it("locks to the first valid axis and ends the plain-drag window on tap or expiry", () => {
-  // catches: reacting to a downward first drag, switching axes mid-scrub,
-  // requiring a second hold in the window, or extending it across tap or expiry
-  // reaches: updateComposerGesture through scrub, a fast switch, then timeout or focus
+  // # catches: locking downward, changing axes, timing from down, failing to renew after a plain
+  // drag, or retaining the plain-drag window across a tap or expiry
+  // # reaches: when scrub starts the window, a fast switch renews it until timeout or focus
   const scrub = [
     { type: "down", at: 0 },
     { type: "hold", at: 200 },
@@ -74,9 +83,19 @@ it("locks to the first valid axis and ends the plain-drag window on tap or expir
         { type: "move", at: 4301, translationX: 9, translationY: 0 },
         { type: "move", at: 4302, translationX: 13, translationY: 0 },
         { type: "up", at: 4320 },
+        { type: "down", at: 8000 },
+        { type: "move", at: 8010, translationX: 13, translationY: 0 },
       ]).slice(scrub.length),
     )
-    .toEqual([[], [], ["medium"], ["start-switch"], ["end-switch"]]);
+    .toEqual([
+      [],
+      [],
+      ["medium"],
+      [{ type: "start-switch", at: 4302 }],
+      ["end-switch"],
+      [],
+      ["medium", { type: "start-switch", at: 8010 }],
+    ]);
 
   expect([
     replayEffects([
@@ -98,8 +117,8 @@ it("locks to the first valid axis and ends the plain-drag window on tap or expir
 });
 
 it("leaves native focus available with the lab off or the composer already focused", () => {
-  // catches: the lab intercepting the native composer by default, or arming over text selection
-  // reaches: updateComposerGesture on the same hold and drag with the lab on and off
+  // # catches: the lab intercepting native focus by default, or arming over text selection
+  // # reaches: when the same hold and drag runs with the lab enabled, disabled, or already focused
   const holdAndDrag = [
     { type: "down", at: 0 },
     { type: "hold", at: 200 },
@@ -109,7 +128,7 @@ it("leaves native focus available with the lab off or the composer already focus
   const enabledDrag = replay(holdAndDrag);
   expect
     .soft(enabledDrag.map(({ effects }) => effects))
-    .toEqual([[], ["medium"], ["start-switch"], ["end-switch"]]);
+    .toEqual([[], ["medium"], [{ type: "start-switch", at: 210 }], ["end-switch"]]);
   expect.soft(enabledDrag[2]?.handling).toBe("gesture");
 
   const disabled = { enabled: false, focused: false };
