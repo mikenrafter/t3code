@@ -126,11 +126,11 @@ function ThreadScreenOutlet() {
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
+  const labEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.composerGesturesEnabled === true;
   const gestureThreadKey =
-    AsyncResult.isSuccess(preferences) &&
-    preferences.value.composerGesturesEnabled === true &&
+    labEnabled &&
     screenProps !== null &&
-    (screenProps.showContent ?? true) &&
     !screenProps.draftMode &&
     !isProviderNativeSubagentThread(screenProps.selectedThread.source)
       ? threadKey(screenProps)
@@ -150,9 +150,8 @@ function ThreadScreenOutlet() {
       </ScreenContent>
     </>
   );
-  return gestureThreadKey !== null && AsyncResult.isSuccess(preferences) ? (
+  return labEnabled ? (
     <ComposerGestureViewport
-      key={gestureThreadKey}
       threadKey={gestureThreadKey}
       workingShelfEnabled={preferences.value.workingShelfEnabled !== false}
       listRef={gestureListRef}

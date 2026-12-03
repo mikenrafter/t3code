@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,6 +9,7 @@ import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenHost } from "./ThreadScreenHost";
 
 const screen = vi.hoisted(() => ({
+  mounts: 0,
   renders: 0,
   props: null as null | Record<string, unknown>,
 }));
@@ -34,6 +35,9 @@ vi.mock("../../components/ui/ScreenContent", () => ({
 }));
 vi.mock("./ThreadDetailScreen", () => ({
   ThreadDetailScreen: (props: Record<string, unknown>) => {
+    useEffect(() => {
+      screen.mounts += 1;
+    }, []);
     screen.renders += 1;
     screen.props = props;
     return null;
@@ -47,6 +51,7 @@ function Controller(props: {
   readonly feed: ReadonlyArray<string>;
   readonly onSendMessage: () => string;
   readonly threadId?: string;
+  readonly draft?: boolean;
 }) {
   return (
     <ThreadScreenBinding
@@ -57,6 +62,7 @@ function Controller(props: {
           id: props.threadId ?? "a",
           source: threadSource,
         },
+        draftMode: props.draft ? { content: () => null } : undefined,
         selectedThreadFeed: props.feed,
         onSendMessage: props.onSendMessage,
       } as unknown as ThreadDetailScreenProps)}
@@ -123,6 +129,41 @@ describe("ThreadScreenHost", () => {
     expect(sendOnA()).toBe("from a");
     const sendOnB = screen.props!.onSendMessage as () => string;
     expect(sendOnB()).toBe("from b");
+  });
+
+  it("keeps the thread screen mounted when a draft goes live with composer gestures enabled", () => {
+    // # catches: switching wrapper types when the draft becomes gesture-eligible
+    screen.mounts = 0;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const root = createRoot(document.createElement("div"));
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    const preferences = mobilePreferencesAtom as Atom.Writable<
+      AsyncResult.AsyncResult<{ composerGesturesEnabled?: boolean }>
+    >;
+    registry.set(preferences, AsyncResult.success({ composerGesturesEnabled: true }));
+    const render = (draft: boolean) =>
+      act(() =>
+        root.render(
+          <RegistryContext.Provider value={registry}>
+            <ThreadScreenHost>
+              <Controller title="Thread A" feed={[]} onSendMessage={() => "sent"} draft={draft} />
+            </ThreadScreenHost>
+          </RegistryContext.Provider>,
+        ),
+      );
+
+    render(true);
+    expect(screen.props?.draftMode).toBeDefined();
+    expect(screen.props?.gestureListRef).toBeUndefined();
+    expect(screen.mounts).toBe(1);
+
+    render(false);
+    expect(screen.props?.draftMode).toBeUndefined();
+    expect(screen.props?.gestureListRef).toBeDefined();
+    expect(screen.mounts).toBe(1);
   });
 
   it("mounts the composer gesture viewport only after the lab is enabled", () => {

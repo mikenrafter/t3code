@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useMemo } from "react";
 
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../../home/homeThreadList";
 import { useHomeListOptions } from "../../home/home-list-options";
@@ -13,7 +14,7 @@ import { buildThreadListV2Items } from "../threadListV2";
 import { useThreadListInboxReturns } from "../useThreadListV2";
 import { useThreadListNow } from "../use-thread-list-now";
 
-export function useThreadSwitchGroup(openKey: string, workingShelfEnabled: boolean) {
+function useThreadSwitchShells(openKey: string | null, workingShelfEnabled: boolean) {
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   const { settlementEnvironmentIds, snoozeEnvironmentIds } = useAtomValue(
     threadListEnvironmentsAtom,
@@ -29,7 +30,8 @@ export function useThreadSwitchGroup(openKey: string, workingShelfEnabled: boole
   const queuedThreadKeys = useQueuedThreadKeys();
   const pendingOrder = usePendingThreadOrder();
   const now = useThreadListNow(threads);
-  const inbox = useThreadListInboxReturns(workingShelfEnabled ? threads : null);
+  const inbox = useThreadListInboxReturns(openKey !== null && workingShelfEnabled ? threads : null);
+  if (openKey === null) return [];
 
   const { items, workingShelfHeaderIndex, snoozedShelfHeaderIndex, settledShelfHeaderIndex } =
     buildThreadListV2Items({
@@ -62,5 +64,12 @@ export function useThreadSwitchGroup(openKey: string, workingShelfEnabled: boole
   const boundaries = [0, pinned, working, snoozed, settled, items.length];
   const end = boundaries.findIndex((boundary) => boundary > open);
   const group = open < 0 ? [] : items.slice(boundaries[end - 1], boundaries[end]);
-  return new Map(group.map(({ thread }) => [keyOf(thread), thread]));
+  return group.map(({ thread }) => [keyOf(thread), thread] as const);
+}
+
+export function useThreadSwitchGroup(openKey: string | null, workingShelfEnabled: boolean) {
+  const shells = useThreadSwitchShells(openKey, workingShelfEnabled);
+  const threadIdsKey = JSON.stringify(shells.map(([key]) => key));
+  const threadIds = useMemo(() => JSON.parse(threadIdsKey) as string[], [threadIdsKey]);
+  return { threadIds, group: new Map(shells) };
 }

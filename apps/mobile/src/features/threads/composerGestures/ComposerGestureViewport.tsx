@@ -131,28 +131,24 @@ export function ComposerGestureViewport({
   history,
   children,
 }: {
-  readonly threadKey: string;
+  readonly threadKey: string | null;
   readonly workingShelfEnabled: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly history: ThreadFeedHistoryControls | undefined;
   readonly children: ReactNode;
 }) {
   const headerHeight = useBarInset();
-  const group = useThreadSwitchGroup(threadKey, workingShelfEnabled);
+  const { group, threadIds: currentIds } = useThreadSwitchGroup(threadKey, workingShelfEnabled);
   const selectDetail = useSelectWorkspaceDetail();
   const screenFocused = useIsFocused();
   const appActive = useAppActive();
-  const screenActive = screenFocused && appActive;
-  const threadIdsKey = JSON.stringify([...group.keys()]);
+  const screenActive = threadKey !== null && screenFocused && appActive;
+  const activeThreadKey = screenActive ? threadKey : null;
+  const activeThread = useRef({ key: activeThreadKey, group, selectDetail });
   const viewport = useAnimatedRef<View>();
-  const [arrival] = useState(() =>
-    arrivingSession?.threadKey === threadKey && arrivingSession.expiresAt > Date.now()
-      ? arrivingSession.expiresAt
-      : null,
-  );
-  const session = useSharedValue({ ...initialComposerGestureSession, plainDragUntil: arrival });
+  const session = useSharedValue(initialComposerGestureSession);
   const pointer = useSharedValue<ComposerPointer | null>(null);
-  const cue = useSharedValue(arrival === null ? 0 : 1);
+  const cue = useSharedValue(0);
   const settling = useSharedValue(false);
   const width = useSharedValue(0);
   const camera = useSharedValue(0);
@@ -170,23 +166,15 @@ export function ComposerGestureViewport({
   const [overlay, setOverlay] = useState<ScrubOverlayModel | null>(null);
   const lastSelection = useRef<string | null>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates navigation with the latest shell group
+  useLayoutEffect(() => {
+    activeThread.current = { key: activeThreadKey, group, selectDetail };
+  }, [activeThreadKey, group, selectDetail]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the UI-thread copy of the group's ordered ids
   useLayoutEffect(() => {
-    threadIds.set(JSON.parse(threadIdsKey) as string[]);
-  }, [threadIds, threadIdsKey]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- carries the remaining plain-drag cue across a committed thread route
-  useLayoutEffect(() => {
-    if (arrivingSession?.threadKey === threadKey) arrivingSession = null;
-    if (arrival === null) return;
-    cue.set(
-      withDelay(
-        Math.max(0, arrival - Date.now()),
-        withTiming(0, { duration: 0, reduceMotion: ReduceMotion.Never }),
-        ReduceMotion.Never,
-      ),
-    );
-  }, [arrival, cue, threadKey]);
+    threadIds.set(currentIds);
+  }, [currentIds, threadIds]);
 
   const clearScrub = () => {
     scrubRequest.current = null;
@@ -314,7 +302,7 @@ export function ComposerGestureViewport({
   const prepareScrub = (gestureId: number, composerTop: number) => {
     const list = listRef.current;
     const screen = viewport.current;
-    if (!list || !screen) return;
+    if (!list || !screen || threadKey !== activeThread.current.key) return;
     scrubRequest.current = gestureId;
     const scrollView: ComponentRef<typeof View> | null = list.getNativeScrollRef();
     screen.measureInWindow((_x, screenY) => {
@@ -365,22 +353,46 @@ export function ComposerGestureViewport({
   };
 
   const finishScrub = (selectedId: string | undefined, moved: boolean) => {
+    if (threadKey !== activeThread.current.key) return;
     clearScrub();
     if (!selectedId || !moved) return;
     gestureHaptic("light");
     void listRef.current?.scrollToKey({ key: selectedId, viewPosition: 0.2, animated: false });
   };
 
+  const beginScrub = (gestureId: number, composerTop: number) => {
+    "worklet";
+    scrubGesture.set({ id: gestureId, distance: 0 });
+    runOnJS(prepareScrub)(gestureId, composerTop);
+  };
+
+  const endScrub = () => {
+    "worklet";
+    const state = scrub.get();
+    const moved = state !== null && state.selectedId !== state.rows[state.range.first]?.id;
+    scrubGesture.set(null);
+    scrub.set(null);
+    runOnJS(finishScrub)(state?.selectedId, moved);
+  };
+
+  const resetSwitch = () => {
+    "worklet";
+    switching.set(null);
+    settling.set(false);
+    springing.set(false);
+    camera.set(0);
+  };
+
   const openThread = (key: string, expiresAt: number | null) => {
-    const thread = group.get(key);
+    const target = activeThread.current;
+    if (threadKey === null || target.key !== threadKey) return;
+    const thread = target.group.get(key);
     if (!thread) {
-      camera.set(0);
-      settling.set(false);
-      setSlides(null);
+      runOnUI(resetSwitch)();
       return;
     }
     arrivingSession = expiresAt === null ? null : { threadKey: key, expiresAt };
-    selectDetail({
+    target.selectDetail({
       name: "Thread",
       params: { environmentId: thread.environmentId, threadId: thread.id },
     });
@@ -392,6 +404,58 @@ export function ComposerGestureViewport({
     camera.set(
       withSpring(offset, SWITCH_SPRING, (finished) => {
         if (finished) springing.set(false);
+      }),
+    );
+  };
+
+  const onFocus = () => {
+    session.set(initialComposerGestureSession);
+    cue.set(0);
+  };
+
+  const beginSwitch = (at: number) => {
+    "worklet";
+    const ids = threadIds.get();
+    if (threadKey !== null && ids.length > 1 && ids.includes(threadKey)) {
+      switching.set(startThreadSwitch({ threadIds: ids, width: width.get() }, threadKey, at));
+    }
+  };
+
+  const moveSwitch = (x: number) => {
+    "worklet";
+    const state = switching.get();
+    if (!state) return;
+    const move = moveThreadSwitch(state, x);
+    switching.set(move.state);
+    const offset =
+      threadSwitchOffset(state, move.destination) - threadSwitchOffset(state, state.origin);
+    if (move.haptic) runOnJS(gestureHaptic)(move.haptic);
+    if (move.motion === "spring" || springing.get()) springTo(offset);
+    else camera.set(offset);
+  };
+
+  const endSwitch = (at: number, expiresAt: number | null) => {
+    "worklet";
+    const state = switching.get();
+    if (!state) return;
+    const target = releaseThreadSwitch(state, at);
+    const offset =
+      threadSwitchOffset(state, target.position) - threadSwitchOffset(state, state.origin);
+    settling.set(true);
+    switching.set({
+      ...state,
+      committed: target.position,
+      committedId: target.threadId,
+    });
+    cancelAnimation(camera);
+    camera.set(
+      withSpring(offset, SWITCH_SPRING, (finished) => {
+        if (!finished) return;
+        if (target.threadId !== threadKey) {
+          runOnJS(openThread)(target.threadId, expiresAt);
+        } else {
+          resetSwitch();
+        }
       }),
     );
   };
@@ -438,30 +502,55 @@ export function ComposerGestureViewport({
     pointer.set(null);
     scrubGesture.set(null);
     scrub.set(null);
-    switching.set(null);
-    settling.set(false);
-    springing.set(false);
-    camera.set(0);
+    resetSwitch();
+  };
+
+  const cancelGesture = () => {
+    "worklet";
+    reset();
     runOnJS(clearScrub)();
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears transient gestures when the native screen loses focus
+  const previousThread = useRef({ key: null as string | null, active: false });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets UI-thread gestures on route and focus changes
   useLayoutEffect(() => {
-    if (!screenActive) {
-      runOnUI(reset)();
+    const previous = previousThread.current;
+    const threadChanged = previous.key !== threadKey;
+    if (!threadChanged && previous.active === screenActive) return;
+    previousThread.current = { key: threadKey, active: screenActive };
+    if (!threadChanged && screenActive) return;
+
+    clearScrub();
+    setSlides(null);
+    runOnUI(reset)();
+    const arrival =
+      threadChanged && screenActive && arrivingSession?.threadKey === threadKey
+        ? arrivingSession.expiresAt
+        : null;
+    if (threadChanged && arrivingSession?.threadKey === threadKey) arrivingSession = null;
+    if (arrival !== null && arrival > Date.now()) {
+      session.set({ ...initialComposerGestureSession, plainDragUntil: arrival });
+      cue.set(1);
+      cue.set(
+        withDelay(
+          Math.max(0, arrival - Date.now()),
+          withTiming(0, { duration: 0, reduceMotion: ReduceMotion.Never }),
+          ReduceMotion.Never,
+        ),
+      );
+    } else {
       session.set(initialComposerGestureSession);
       cue.set(0);
     }
-  }, [screenActive, reset, session, cue]);
+  }, [clearScrub, cue, reset, screenActive, session, threadKey]);
 
   const atStop = useDerivedValue(() => scrub.get()?.holdingStop === true);
   const liveStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -camera.get() }] }));
   const viewportStyle = useAnimatedStyle(() => ({
     overflow: switching.get() || settling.get() ? ("hidden" as const) : ("visible" as const),
   }));
-  const currentIds = [...group.keys()];
   const track: ThreadSwitchTrack = { threadIds: currentIds, width: slides?.width ?? 0 };
-  const open = currentIds.indexOf(threadKey);
+  const open = threadKey === null ? -1 : currentIds.indexOf(threadKey);
   const slots =
     slides && open >= 0 && currentIds.length > 1
       ? Array.from({ length: 5 }, (_, index) => slides.near + index - 2)
@@ -482,84 +571,21 @@ export function ComposerGestureViewport({
                 cue,
                 session,
                 settling,
-                onFocus: () => {
-                  session.set(initialComposerGestureSession);
-                  cue.set(0);
-                },
-                beginScrub: (gestureId, composerTop) => {
-                  "worklet";
-                  scrubGesture.set({ id: gestureId, distance: 0 });
-                  runOnJS(prepareScrub)(gestureId, composerTop);
-                },
+                onFocus,
+                beginScrub,
                 moveScrub: applyScrubDistance,
-                endScrub: () => {
-                  "worklet";
-                  const state = scrub.get();
-                  const moved =
-                    state !== null && state.selectedId !== state.rows[state.range.first]?.id;
-                  scrubGesture.set(null);
-                  scrub.set(null);
-                  runOnJS(finishScrub)(state?.selectedId, moved);
-                },
-                beginSwitch: (at) => {
-                  "worklet";
-                  const ids = threadIds.get();
-                  if (ids.length > 1 && ids.includes(threadKey)) {
-                    switching.set(
-                      startThreadSwitch({ threadIds: ids, width: width.get() }, threadKey, at),
-                    );
-                  }
-                },
-                moveSwitch: (x) => {
-                  "worklet";
-                  const state = switching.get();
-                  if (!state) return;
-                  const move = moveThreadSwitch(state, x);
-                  switching.set(move.state);
-                  const offset =
-                    threadSwitchOffset(state, move.destination) -
-                    threadSwitchOffset(state, state.origin);
-                  if (move.haptic) runOnJS(gestureHaptic)(move.haptic);
-                  if (move.motion === "spring" || springing.get()) springTo(offset);
-                  else camera.set(offset);
-                },
-                endSwitch: (at, expiresAt) => {
-                  "worklet";
-                  const state = switching.get();
-                  if (!state) return;
-                  const target = releaseThreadSwitch(state, at);
-                  const offset =
-                    threadSwitchOffset(state, target.position) -
-                    threadSwitchOffset(state, state.origin);
-                  settling.set(true);
-                  switching.set({
-                    ...state,
-                    committed: target.position,
-                    committedId: target.threadId,
-                  });
-                  cancelAnimation(camera);
-                  camera.set(
-                    withSpring(offset, SWITCH_SPRING, (finished) => {
-                      if (!finished) return;
-                      if (target.threadId !== threadKey) {
-                        runOnJS(openThread)(target.threadId, expiresAt);
-                      } else {
-                        switching.set(null);
-                        settling.set(false);
-                        springing.set(false);
-                        camera.set(0);
-                      }
-                    }),
-                  );
-                },
-                cancel: reset,
+                endScrub,
+                beginSwitch,
+                moveSwitch,
+                endSwitch,
+                cancel: cancelGesture,
               }
             : null
         }
       >
         <Animated.View style={[styles.viewport, liveStyle]}>{children}</Animated.View>
       </ComposerGestureContext>
-      {slides ? (
+      {screenActive && slides ? (
         <View
           pointerEvents="none"
           importantForAccessibility="no-hide-descendants"
@@ -586,7 +612,7 @@ export function ComposerGestureViewport({
           })}
         </View>
       ) : null}
-      {overlay ? (
+      {screenActive && overlay ? (
         <ComposerScrubOverlay
           model={overlay}
           onPreviewHeight={(height) => {
@@ -601,7 +627,7 @@ export function ComposerGestureViewport({
           }}
         />
       ) : null}
-      <ComposerPointerOverlay pointer={pointer} atStop={atStop} />
+      {screenActive ? <ComposerPointerOverlay pointer={pointer} atStop={atStop} /> : null}
     </Animated.View>
   );
 }

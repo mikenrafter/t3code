@@ -374,6 +374,8 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 }
 
+// Relative to the timeline, not the viewport, so an open terminal shrinks the rail
+// and endpoint previews (centred on their strip) still fit above and below it.
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
   return `min(${timelineMinimapNaturalHeight(itemCount)}px, max(${TIMELINE_MINIMAP_MIN_ROOM_REM}rem, calc(100% - ${TIMELINE_MINIMAP_RESERVED_ROOM_REM}rem)))`;
 }
