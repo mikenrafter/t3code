@@ -1054,6 +1054,14 @@ function ThreadRouteContent(
             <ThreadHeader
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
+              questionInboxThread={
+                serverConfig?.settings.questionInboxEnabled
+                  ? {
+                      environmentId: selectedThread.environmentId,
+                      threadId: selectedThread.id,
+                    }
+                  : undefined
+              }
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}

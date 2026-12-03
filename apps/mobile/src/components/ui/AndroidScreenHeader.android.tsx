@@ -1,3 +1,5 @@
+import { AppBarBackBadge } from "./AppBarBackBadge";
+import type { AppBarProps } from "./AppBar.types";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose";
 import { useGT } from "gt-react-native";
@@ -46,6 +48,7 @@ export function AndroidScreenHeader(props: {
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBack?: () => void;
+  readonly backBadge?: AppBarProps["backBadge"];
   readonly embedded?: boolean;
   readonly hideBottomBorder?: boolean;
 }) {
@@ -81,7 +84,9 @@ export function AndroidScreenHeader(props: {
         navigationIcon={
           props.onBack || props.leading ? (
             <View collapsable={false} className="flex-row items-center">
-              {props.onBack ? (
+              {props.onBack && props.backBadge ? (
+                <AppBarBackBadge badge={props.backBadge} icon="arrow.left" onPress={props.onBack} />
+              ) : props.onBack ? (
                 <IconButton
                   accessibilityLabel={gt("Navigate up")}
                   icon="arrow.left"

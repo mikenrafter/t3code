@@ -1,3 +1,7 @@
+import { useTrackThreadQuestions } from "./useThreadQuestionBackBadge";
+import { ComposerPendingQuestions } from "./ComposerPendingQuestions";
+import type { OffscreenThreadQuestion } from "./ThreadPendingQuestions";
+import { WORK_QUEUE_BANNER_INSET } from "./ThreadWorkQueueBanner";
 import { inboxQuestionsForThread, inboxQuestionTarget } from "../home/questionInbox";
 import { AnswerSheet } from "../home/QuestionInboxShelf";
 import { questionInboxThreadsAtom } from "../../state/threads";
@@ -89,6 +93,7 @@ import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/com
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
+  useMemo,
   useEffect,
   useEffectEvent,
   useRef,
@@ -1164,6 +1169,18 @@ function ThreadDetailBody(
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
   const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const layoutVariant = props.layoutVariant ?? "compact";
+  const isSplitLayout = layoutVariant !== "compact";
+  const usePhoneQuestionInbox = questionInboxEnabled && !isSplitLayout && deviceType === "phone";
+  const composerQuestionBanner = usePhoneQuestionInbox && !isProviderSubagent;
+  const questionBannerHeight = useSharedValue(0);
+  const workQueueInset =
+    (props.selectedThread.workQueue?.items.length ?? 0) > 0 ? WORK_QUEUE_BANNER_INSET : 0;
+  const questionBannerClearance = useDerivedValue(() => {
+    if (!composerQuestionBanner) return 0;
+    const bannerHeight = questionBannerHeight.get();
+    return bannerHeight > 0 ? bannerHeight + workQueueInset : 0;
+  });
   const pendingUserInputMaxHeight = useDerivedValue(() =>
     derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
@@ -1172,6 +1189,7 @@ function ThreadDetailBody(
       // An in-flow question shares the room above it with the floating control.
       composerOverlapHeight:
         composerBottomInset +
+        questionBannerClearance.get() +
         (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
     }),
   );
@@ -1187,7 +1205,7 @@ function ThreadDetailBody(
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      composerOverlapHeight,
+      composerOverlapHeight: composerOverlapHeight + questionBannerClearance.get(),
     }),
     flexGrow: 0,
   }));
@@ -1324,8 +1342,38 @@ function ThreadDetailBody(
         : null,
     ),
   );
-  const layoutVariant = props.layoutVariant ?? "compact";
-  const isSplitLayout = layoutVariant !== "compact";
+  const pendingQuestions = useMemo(
+    () => (questionInboxEnabled ? inboxQuestionsForThread(props.selectedThread) : undefined),
+    [questionInboxEnabled, props.selectedThread],
+  );
+  const questionThreadFocused = useIsFocused();
+  useTrackThreadQuestions(
+    usePhoneQuestionInbox,
+    questionThreadFocused && showContent && !props.draftMode,
+    { environmentId: props.environmentId, threadId: props.selectedThread.id },
+    pendingQuestions,
+  );
+  const [offscreen, setOffscreen] = useState<{
+    readonly threadKey: string;
+    readonly questions: readonly OffscreenThreadQuestion[];
+  }>();
+  const onOffscreenQuestionsChange = useCallback(
+    (questions: readonly OffscreenThreadQuestion[]) => {
+      setOffscreen((previous) =>
+        previous?.threadKey === selectedThreadKey &&
+        previous.questions.length === questions.length &&
+        previous.questions.every(
+          (entry, index) =>
+            entry.question === questions[index]?.question && entry.side === questions[index]?.side,
+        )
+          ? previous
+          : { threadKey: selectedThreadKey, questions },
+      );
+    },
+    [selectedThreadKey],
+  );
+  const jumpToPendingQuestion = (question: ReturnType<typeof inboxQuestionsForThread>[number]) =>
+    requestThreadQuestionJump(selectedThreadKey, inboxQuestionTarget(question));
   const contentMaxWidth =
     Platform.OS === "android"
       ? ANDROID_READING_MAX_WIDTH
@@ -1648,12 +1696,11 @@ function ThreadDetailBody(
                   onOpenQuestion={(requestId) =>
                     setAnsweringQuestion(findQuestion(requestId, props.selectedThread.id))
                   }
-                  pendingQuestions={
-                    questionInboxEnabled ? inboxQuestionsForThread(props.selectedThread) : undefined
+                  pendingQuestions={pendingQuestions}
+                  onOffscreenQuestionsChange={
+                    composerQuestionBanner ? onOffscreenQuestionsChange : undefined
                   }
-                  onJumpToQuestion={(question) =>
-                    requestThreadQuestionJump(selectedThreadKey, inboxQuestionTarget(question))
-                  }
+                  onJumpToQuestion={jumpToPendingQuestion}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
@@ -1830,6 +1877,23 @@ function ThreadDetailBody(
                       });
                     }}
                   />
+                  {composerQuestionBanner ? (
+                    <View
+                      onLayout={(event) =>
+                        questionBannerHeight.set(event.nativeEvent.layout.height)
+                      }
+                    >
+                      {offscreen?.threadKey === selectedThreadKey &&
+                      offscreen.questions.length > 0 ? (
+                        <ComposerPendingQuestions
+                          key={selectedThreadKey}
+                          questions={offscreen.questions}
+                          keyboardVisible={isKeyboardVisible && keyboardStickyEnabled}
+                          onJump={jumpToPendingQuestion}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
                   <ComposerPanels
                     className="w-full"
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}

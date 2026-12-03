@@ -5831,5 +5831,12 @@
   "01f1b7ea80a6d537": "Sua resposta",
   "88235ad1c40b3c73": "Grupo mais antigo na tela. Arraste para baixo para voltar ou solte e segure de novo para ir mais longe.",
   "8d2bf69694db8871": "Fim",
-  "bcc9a4b1c42d2680": "Início"
+  "bcc9a4b1c42d2680": "Início",
+  "d4d2f081da16b5dc": "{count, plural, one {Voltar, {count} nova pergunta em outra conversa} other {Voltar, {count} novas perguntas em outras conversas}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} pergunta sem resposta} other {{count} perguntas sem resposta}}",
+  "9f6ad20bac89a8e5": "{count} sem resposta · {urgency}",
+  "9a2b3586875d88f7": "precisa de resposta agora",
+  "91dab9954a8b3337": "tem resposta padrão",
+  "631a22f4af9f368e": "aguarda sua resposta",
+  "d03ea0ef1eda2748": "Perguntas sem resposta nesta conversa"
 }

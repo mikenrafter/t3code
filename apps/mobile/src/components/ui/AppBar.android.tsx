@@ -35,6 +35,7 @@ export function AppBar(barProps: AppBarProps) {
   const { layout } = useAdaptiveWorkspaceLayout();
   const props = {
     ...barProps,
+    backBadge: layout.usesSplitView ? undefined : barProps.backBadge,
     onBack:
       barProps.onBack ??
       (layout.usesSplitView ? barProps.backInSplitView?.onPress : barProps.onBackToList),
@@ -190,6 +191,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       titleContent={props.titleContent}
       subtitle={props.subtitle}
       onBack={props.onClose ? undefined : props.onBack}
+      backBadge={props.backBadge}
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton

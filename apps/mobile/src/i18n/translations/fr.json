@@ -5831,5 +5831,12 @@
   "01f1b7ea80a6d537": "Votre réponse",
   "88235ad1c40b3c73": "Groupe le plus ancien à l’écran. Faites glisser vers le bas pour revenir, ou relâchez puis maintenez de nouveau pour aller plus loin.",
   "8d2bf69694db8871": "Fin",
-  "bcc9a4b1c42d2680": "Début"
+  "bcc9a4b1c42d2680": "Début",
+  "d4d2f081da16b5dc": "{count, plural, one {Retour, {count} nouvelle question dans un autre fil} other {Retour, {count} nouvelles questions dans d’autres fils}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} question sans réponse} other {{count} questions sans réponse}}",
+  "9f6ad20bac89a8e5": "{count} sans réponse · {urgency}",
+  "9a2b3586875d88f7": "réponse urgente",
+  "91dab9954a8b3337": "avec réponse par défaut",
+  "631a22f4af9f368e": "attend votre réponse",
+  "d03ea0ef1eda2748": "Questions sans réponse dans ce fil"
 }

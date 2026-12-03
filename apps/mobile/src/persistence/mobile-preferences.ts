@@ -274,6 +274,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     collapsedProjectGroups?: readonly string[];
     dismissedDatabaseStorageNotices?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
+    seenQuestionRequests?: Preferences["seenQuestionRequests"];
     hostPressureDismissals?: HostPressureDismissals;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
@@ -407,6 +408,17 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       Object.entries(parsed.connectDevicesSeenThrough).filter(
         (entry): entry is [string, number] => typeof entry[1] === "number",
       ),
+    );
+  }
+  if (
+    typeof parsed.seenQuestionRequests === "object" &&
+    parsed.seenQuestionRequests !== null &&
+    !Array.isArray(parsed.seenQuestionRequests)
+  ) {
+    preferences.seenQuestionRequests = Object.fromEntries(
+      Object.entries(parsed.seenQuestionRequests)
+        .filter(([, ids]) => Array.isArray(ids))
+        .map(([host, ids]) => [host, [...new Set(ids.filter((id) => typeof id === "string"))]]),
     );
   }
   if (Array.isArray(parsed.hostPressureDismissals)) {

@@ -5839,5 +5839,12 @@
   "01f1b7ea80a6d537": "Twoja odpowiedź",
   "88235ad1c40b3c73": "Najstarsza grupa na ekranie. Przeciągnij w dół, aby wrócić, albo puść i przytrzymaj ponownie, aby przejść dalej.",
   "8d2bf69694db8871": "Koniec",
-  "bcc9a4b1c42d2680": "Początek"
+  "bcc9a4b1c42d2680": "Początek",
+  "d4d2f081da16b5dc": "{count, plural, one {Wstecz, {count} nowe pytanie w innym wątku} few {Wstecz, {count} nowe pytania w innych wątkach} many {Wstecz, {count} nowych pytań w innych wątkach} other {Wstecz, {count} nowego pytania w innych wątkach}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} pytanie bez odpowiedzi} few {{count} pytania bez odpowiedzi} many {{count} pytań bez odpowiedzi} other {{count} pytania bez odpowiedzi}}",
+  "9f6ad20bac89a8e5": "Bez odpowiedzi: {count} · {urgency}",
+  "9a2b3586875d88f7": "wymaga natychmiastowej odpowiedzi",
+  "91dab9954a8b3337": "ma odpowiedź domyślną",
+  "631a22f4af9f368e": "czeka na twoją odpowiedź",
+  "d03ea0ef1eda2748": "Pytania bez odpowiedzi w tym wątku"
 }

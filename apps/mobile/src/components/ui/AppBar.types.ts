@@ -88,6 +88,10 @@ export interface AppBarProps {
   readonly menus?: ReadonlyArray<AppBarMenu>;
   readonly search?: AppBarSearch;
   readonly onBack?: () => void;
+  readonly backBadge?: {
+    readonly label: string;
+    readonly accessibilityLabel: string;
+  };
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */
   readonly guardBack?: boolean;
   /**

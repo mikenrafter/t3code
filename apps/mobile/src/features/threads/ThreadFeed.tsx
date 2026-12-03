@@ -405,6 +405,9 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly workQueue?: OrchestrationV2WorkQueue | undefined;
   readonly pendingQuestions?: readonly MobileInboxQuestion[] | undefined;
+  readonly onOffscreenQuestionsChange?:
+    | ((questions: readonly OffscreenThreadQuestion[]) => void)
+    | undefined;
   readonly onJumpToQuestion?: ((question: MobileInboxQuestion) => void) | undefined;
   readonly canOpenQuestion?: ((requestId: RuntimeRequestId) => boolean) | undefined;
   readonly onOpenQuestion?: ((requestId: RuntimeRequestId) => void) | undefined;
@@ -4148,6 +4151,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             },
           ],
   );
+  const publishOffscreenQuestions = props.onOffscreenQuestionsChange;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes native list visibility to the composer outside the feed
+  useLayoutEffect(() => {
+    if (!publishOffscreenQuestions) return;
+    publishOffscreenQuestions(settling ? [] : offscreenQuestions);
+  }, [publishOffscreenQuestions, settling, offscreenQuestions]);
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -4743,7 +4752,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           </View>
         ) : null}
-        {!settling && questionPositions.length > 0 && props.onJumpToQuestion ? (
+        {!publishOffscreenQuestions &&
+        !settling &&
+        questionPositions.length > 0 &&
+        props.onJumpToQuestion ? (
           <View
             className="absolute"
             pointerEvents="box-none"

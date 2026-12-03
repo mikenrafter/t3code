@@ -1,5 +1,6 @@
 import { useGT, useLocale, useMessages } from "gt-react-native";
 
+import { AppBarBackBadge } from "./AppBarBackBadge";
 import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
@@ -79,6 +80,8 @@ export function AppBar(props: AppBarProps) {
     },
   );
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const backBadge = layout.usesSplitView ? undefined : props.backBadge;
+  const badgedBack = backBadge ? props.onBackToList : undefined;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList
@@ -163,6 +166,7 @@ export function AppBar(props: AppBarProps) {
           headerBackVisible:
             props.onClose === undefined &&
             splitBack === null &&
+            !badgedBack &&
             !listBeside &&
             !(props.guardBack && props.onBack),
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
@@ -224,9 +228,13 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : badgedBack || rootBack || splitBack || sidebarToggle || compose ? (
         <Toolbar placement="left">
-          {rootBack ? (
+          {badgedBack && backBadge ? (
+            <Toolbar.Custom>
+              <AppBarBackBadge badge={backBadge} icon="chevron.left" onPress={badgedBack} />
+            </Toolbar.Custom>
+          ) : rootBack ? (
             <ScreenHeaderButton
               accessibilityLabel={gt("Back")}
               icon="chevron.left"

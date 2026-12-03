@@ -5831,5 +5831,12 @@
   "01f1b7ea80a6d537": "Tu respuesta",
   "88235ad1c40b3c73": "Grupo más antiguo en pantalla. Arrastra hacia abajo para volver, o suelta y mantén pulsado de nuevo para seguir.",
   "8d2bf69694db8871": "Fin",
-  "bcc9a4b1c42d2680": "Inicio"
+  "bcc9a4b1c42d2680": "Inicio",
+  "d4d2f081da16b5dc": "{count, plural, one {Volver, {count} pregunta nueva en otro hilo} other {Volver, {count} preguntas nuevas en otros hilos}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} pregunta sin responder} other {{count} preguntas sin responder}}",
+  "9f6ad20bac89a8e5": "{count} sin responder · {urgency}",
+  "9a2b3586875d88f7": "requiere respuesta ahora",
+  "91dab9954a8b3337": "tiene respuesta predeterminada",
+  "631a22f4af9f368e": "espera tu respuesta",
+  "d03ea0ef1eda2748": "Preguntas sin responder en este hilo"
 }

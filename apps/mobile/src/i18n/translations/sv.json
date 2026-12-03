@@ -5837,5 +5837,12 @@
   "01f1b7ea80a6d537": "Ditt svar",
   "88235ad1c40b3c73": "Den äldsta gruppen på skärmen. Dra nedåt för att gå tillbaka, eller släpp och håll ned igen för att gå längre.",
   "8d2bf69694db8871": "Slut",
-  "bcc9a4b1c42d2680": "Början"
+  "bcc9a4b1c42d2680": "Början",
+  "d4d2f081da16b5dc": "{count, plural, one {Tillbaka, {count} ny fråga i en annan tråd} other {Tillbaka, {count} nya frågor i andra trådar}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} obesvarad fråga} other {{count} obesvarade frågor}}",
+  "9f6ad20bac89a8e5": "{count} obesvarade · {urgency}",
+  "9a2b3586875d88f7": "behöver svar nu",
+  "91dab9954a8b3337": "har ett standardsvar",
+  "631a22f4af9f368e": "väntar på ditt svar",
+  "d03ea0ef1eda2748": "Obesvarade frågor i den här tråden"
 }

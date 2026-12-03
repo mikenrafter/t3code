@@ -5837,5 +5837,12 @@
   "01f1b7ea80a6d537": "Deine Antwort",
   "88235ad1c40b3c73": "Älteste Gruppe auf dem Bildschirm. Ziehe nach unten, um zurückzugehen, oder lass los und halte erneut gedrückt, um weiterzugehen.",
   "8d2bf69694db8871": "Ende",
-  "bcc9a4b1c42d2680": "Anfang"
+  "bcc9a4b1c42d2680": "Anfang",
+  "d4d2f081da16b5dc": "{count, plural, one {Zurück, {count} neue Frage in einem anderen Thread} other {Zurück, {count} neue Fragen in anderen Threads}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} unbeantwortete Frage} other {{count} unbeantwortete Fragen}}",
+  "9f6ad20bac89a8e5": "{count} unbeantwortet · {urgency}",
+  "9a2b3586875d88f7": "braucht deine Antwort jetzt",
+  "91dab9954a8b3337": "mit Standardantwort",
+  "631a22f4af9f368e": "wartet auf deine Antwort",
+  "d03ea0ef1eda2748": "Unbeantwortete Fragen in diesem Thread"
 }

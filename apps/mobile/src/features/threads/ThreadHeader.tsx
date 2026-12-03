@@ -1,3 +1,6 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { useThreadQuestionBackBadge } from "./useThreadQuestionBackBadge";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -20,6 +23,10 @@ export function ThreadHeader(props: {
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
+  readonly questionInboxThread?: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  };
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
@@ -27,8 +34,15 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const deviceType = useDeviceType();
+  const badge = useThreadQuestionBackBadge(
+    props.questionInboxThread !== undefined &&
+      layout.variant === "compact" &&
+      deviceType === "phone",
+    props.questionInboxThread,
+  );
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -51,6 +65,17 @@ export function ThreadHeader(props: {
       title={props.title}
       subtitle={props.subtitle}
       onBackToList={goBack}
+      backBadge={
+        badge
+          ? {
+              label: badge.label,
+              accessibilityLabel: gt(
+                "{count, plural, one {Back, {count} new question in another thread} other {Back, {count} new questions in other threads}}",
+                { count: badge.count },
+              ),
+            }
+          : undefined
+      }
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
         props.onReturnToThread

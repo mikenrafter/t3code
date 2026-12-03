@@ -5839,5 +5839,12 @@
   "01f1b7ea80a6d537": "Your answer",
   "88235ad1c40b3c73": "Oldest group on screen. Drag down to go back, or let go and hold again to go further.",
   "8d2bf69694db8871": "End",
-  "bcc9a4b1c42d2680": "Start"
+  "bcc9a4b1c42d2680": "Start",
+  "d4d2f081da16b5dc": "{count, plural, one {Back, {count} new question in another thread} other {Back, {count} new questions in other threads}}",
+  "e4ca4bc24afcd70d": "{count, plural, one {{count} unanswered question} other {{count} unanswered questions}}",
+  "9f6ad20bac89a8e5": "{count} unanswered · {urgency}",
+  "9a2b3586875d88f7": "needs you now",
+  "91dab9954a8b3337": "has a default",
+  "631a22f4af9f368e": "waiting on you",
+  "d03ea0ef1eda2748": "Unanswered in this thread"
 }
