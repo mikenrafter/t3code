@@ -1795,7 +1795,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         const epoch = ++hostEpoch;
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const environment = McpProviderSession.withAgentDeviceEnvironment(
-          options.environment,
+          {
+            ...options.environment,
+            ...(input.panelEnvironment === undefined
+              ? {}
+              : yield* input.panelEnvironment(input.threadId)),
+          },
           mcpSession,
         );
         const launch = yield* agentScope.wrap({

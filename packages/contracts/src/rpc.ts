@@ -1,3 +1,4 @@
+import { ThreadPanelError, ThreadPanelTarget, ThreadPanelViewUrl } from "./threadPanel.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -517,6 +518,8 @@ export const WS_METHODS = {
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
   assetsCreateUrl: "assets.createUrl",
+  threadPanelViewUrl: "thread.panel.viewUrl",
+  threadPanelRemove: "thread.panel.remove",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
@@ -1791,6 +1794,18 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
   ]),
 });
 
+const WsThreadPanelViewUrlRpc = Rpc.make(WS_METHODS.threadPanelViewUrl, {
+  payload: ThreadPanelTarget,
+  success: ThreadPanelViewUrl,
+  error: Schema.Union([ThreadPanelError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadPanelRemoveRpc = Rpc.make(WS_METHODS.threadPanelRemove, {
+  payload: ThreadPanelTarget,
+  success: Schema.Void,
+  error: Schema.Union([ThreadPanelError, EnvironmentAuthorizationError]),
+});
+
 const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
   payload: AssetCreateUrlInput,
   success: AssetCreateUrlResult,
@@ -2689,6 +2704,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
   WsAssetsCreateUrlRpc,
+  WsThreadPanelViewUrlRpc,
+  WsThreadPanelRemoveRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,

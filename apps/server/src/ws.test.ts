@@ -1,3 +1,4 @@
+import * as ThreadPanels from "./orchestration-v2/ThreadPanels.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -3058,6 +3059,90 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+
+const panelRpcTags = [WS_METHODS.threadPanelViewUrl, WS_METHODS.threadPanelRemove] as const;
+const panelRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof panelRpcTags)[number]
+    > => !(panelRpcTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+// why: a signed view and removal have different scopes and stay on the client RPC surface.
+// # catches: letting a read-only session delete panels or allowing an MCP audience to sign URLs.
+it.effect("gates panel view and removal by scope and session audience", () =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    const target = { threadId: ThreadId.make("panel-thread"), key: "vigil" };
+    const signed = {
+      expiresAt: 300_000,
+      relativeUrl: "/api/threads/panel-thread/panels/vigil/view?panelViewToken=fixture",
+    };
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      ServerSettings.layerTest({}),
+      Layer.mock(ThreadPanels.ThreadPanels)({
+        issueViewUrl: ({ threadId, key }) =>
+          Effect.sync(() => {
+            calls.push(`view:${threadId}:${key}`);
+            return signed;
+          }),
+        remove: ({ threadId, key }) =>
+          Effect.sync(() => {
+            calls.push(`remove:${threadId}:${key}`);
+          }),
+      }),
+    );
+    const browser = yield* ServerBrowser.ServerBrowser;
+    const clientFor = (subject: string, scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(panelRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("panel-test"),
+              subject,
+              method: "browser-session-cookie",
+              scopes,
+            },
+            {},
+            browser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+    const reader = yield* clientFor("reader", [AuthOrchestrationReadScope]);
+    assert.deepEqual(yield* reader[WS_METHODS.threadPanelViewUrl](target), signed);
+    assert.equal(
+      (yield* reader[WS_METHODS.threadPanelRemove](target).pipe(Effect.flip))._tag,
+      "EnvironmentAuthorizationError",
+    );
+    const mcp = yield* clientFor("mcp-client", [
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    assert.equal(
+      (yield* mcp[WS_METHODS.threadPanelViewUrl](target).pipe(Effect.flip))._tag,
+      "EnvironmentAuthorizationError",
+    );
+    const owner = yield* clientFor("owner", [AuthOrchestrationOperateScope]);
+    yield* owner[WS_METHODS.threadPanelRemove](target);
+    assert.deepEqual(calls, ["view:panel-thread:vigil", "remove:panel-thread:vigil"]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */

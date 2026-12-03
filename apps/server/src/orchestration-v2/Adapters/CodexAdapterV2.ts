@@ -1727,6 +1727,7 @@ function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
+  readonly panelEnvironment?: ProviderAdapter.ThreadPanelEnvironment | undefined;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly questionInboxEnabled: boolean;
@@ -1758,6 +1759,12 @@ function codexThreadRuntimeParams(input: {
         ? {}
         : {
             [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
+            ...Object.fromEntries(
+              Object.entries(input.panelEnvironment ?? {}).map(([name, value]) => [
+                `shell_environment_policy.set.${name}`,
+                value,
+              ]),
+            ),
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
               (input.stdioMcpServers ?? []).map((name) => [
@@ -2378,6 +2385,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           return codexThreadRuntimeParams({
             ...params,
             questionInboxEnabled: supportsQuestionToolConfig && (yield* questionInboxEnabled),
+            panelEnvironment:
+              params.threadId === null || input.panelEnvironment === undefined
+                ? undefined
+                : yield* input.panelEnvironment(params.threadId),
           });
         });
         // Failing the event stream makes the session manager release this app-server.

@@ -134,7 +134,9 @@ const planFork = (
     });
   }).pipe(Effect.provide(ThreadForkService.layer));
 
-it.effect("resets a fork's pin, snooze, settle and delegation state but keeps its origin", () =>
+// why: panel writers and registered HTML belong to their original thread after a fork.
+// # catches: spreading the source's panel array into the new thread.
+it.effect("resets a fork's source-local state but keeps its origin", () =>
   Effect.gen(function* () {
     const linkOrigin = { sessionId: "mcp-session:fork-source", label: "Linked laptop" };
     const sourceThread: OrchestrationV2AppThread = {
@@ -152,6 +154,19 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
+      panels: [
+        {
+          key: "vigil",
+          kind: "waiting",
+          title: "Running now",
+          source: "vigil",
+          short: "Tests",
+          data: { label: "Tests", startedAt: snoozedAt },
+          placement: { bar: true, inbox: false, order: 30 },
+          updatedAt: snoozedAt,
+          html: { path: "/workspace/source-panel.html" },
+        },
+      ],
     };
     const sourceRun = makeSourceRun("completed");
     const result = yield* planFork(sourceRun, {
@@ -167,6 +182,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
+    assert.isUndefined(result.targetThread.panels);
+    assert.equal(sourceThread.panels?.[0]?.key, "vigil");
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);

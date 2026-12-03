@@ -185,6 +185,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly workQueue?: OrchestrationV2ThreadShell["workQueue"];
+  readonly panels?: OrchestrationV2ThreadShell["panels"];
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   readonly id: ThreadId;
@@ -340,6 +341,7 @@ export function presentThreadShell(
     id: thread.id,
     projectId: thread.projectId,
     ...(thread.workQueue === undefined ? {} : { workQueue: thread.workQueue }),
+    ...(thread.panels === undefined ? {} : { panels: thread.panels }),
     title:
       thread.lineage.relationshipToParent === "subagent"
         ? formatSubagentDisplayTitle(thread.title)

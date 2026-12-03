@@ -2584,7 +2584,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
-  const readMcpContext = (threadId: ThreadId | null) =>
+  const readConfiguredMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
           acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
@@ -2628,6 +2628,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     openSession: Effect.fn("AcpAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
+        const readMcpContext = (threadId: ThreadId | null) =>
+          Effect.gen(function* () {
+            const context = yield* readConfiguredMcpContext(threadId);
+            if (threadId === null || input.panelEnvironment === undefined) return context;
+            const panelEnvironment = yield* input.panelEnvironment(threadId);
+            if (panelEnvironment === undefined) return context;
+            return {
+              ...context,
+              processEnvironment: { ...context.processEnvironment, ...panelEnvironment },
+            };
+          });
+
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);

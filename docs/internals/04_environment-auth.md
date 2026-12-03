@@ -43,6 +43,12 @@ model.
 
 ## Non-standard principals
 
+- **Thread panel writers.** A provider session can receive a random bearer token for one thread's
+  panel PUT and DELETE requests from loopback. The server keeps a hash in memory and revokes it on
+  session end or thread deletion. For providers with a shared process, credentials can only enter
+  a thread-specific execution environment. A client with thread read access obtains a separate
+  five-minute URL to one registered HTML file. The view runs with an opaque origin and blocks
+  network loads under its content security policy.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes

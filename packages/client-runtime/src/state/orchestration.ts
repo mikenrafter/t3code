@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
   type EnvironmentId,
   type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
@@ -199,6 +200,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
       staleTimeMs: 0,
       idleTtlMs: 0,
+    }),
+    threadPanelViewUrl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:thread-panel:view-url",
+      tag: WS_METHODS.threadPanelViewUrl,
+    }),
+    removeThreadPanel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:thread-panel:remove",
+      tag: WS_METHODS.threadPanelRemove,
     }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",

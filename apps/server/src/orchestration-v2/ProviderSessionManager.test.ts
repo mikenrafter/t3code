@@ -1,3 +1,4 @@
+import * as ThreadPanelTokens from "./ThreadPanelTokens.ts";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -487,10 +488,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
-    readonly beforeOpen?: (input: {
-      readonly providerSessionId: ProviderSessionId;
-      readonly initialProviderItemIdentityVersion?: 2;
-    }) => Effect.Effect<void>;
+    readonly beforeOpen?: (
+      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    ) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
@@ -670,10 +670,9 @@ function layerTest(input: {
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
-  readonly beforeOpen?: (input: {
-    readonly providerSessionId: ProviderSessionId;
-    readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<void>;
+  readonly beforeOpen?: (
+    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+  ) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
@@ -1235,6 +1234,57 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
           idleTimeoutMs: 60_000,
           eventStreamsEnded,
         }),
+      ),
+    );
+  }),
+);
+
+// why: stopping a provider session must revoke its panel credential even when stop persistence fails.
+// # catches: issuing a process token without binding it to the manager's release path.
+it.effect("ProviderSessionManagerV2 revokes the panel credential on a failed release", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const captured = yield* Deferred.make<ProviderAdapter.ThreadPanelEnvironment | undefined>();
+    const tokensLayer = ThreadPanelTokens.layer.pipe(
+      Layer.provide(Layer.succeed(HttpServer.HttpServer, fakeHttpServer)),
+      Layer.provide(NodeCrypto.layer),
+    );
+    yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const tokens = yield* ThreadPanelTokens.ThreadPanelTokens;
+      const threadId = ThreadId.make("thread-provider-session-manager-panel");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const environment = yield* Deferred.await(captured);
+      assert.equal(environment?.T3_THREAD_ID, threadId);
+      assert.equal(environment?.T3_PANEL_URL, "http://127.0.0.1:43123");
+      const authorization = `Bearer ${environment?.T3_PANEL_TOKEN}`;
+      const admitted = yield* tokens.authorize(authorization, threadId);
+      yield* admitted;
+      yield* manager.close(providerSessionId).pipe(Effect.flip);
+      const denied = yield* tokens.authorize(authorization, threadId).pipe(Effect.flip);
+      assert.equal(denied.code, "panel.unauthorized");
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          failReleaseEventWrites: true,
+          beforeOpen: (input) =>
+            (input.panelEnvironment?.(input.threadId) ?? Effect.undefined).pipe(
+              Effect.flatMap((env) => Deferred.succeed(captured, env)),
+              Effect.asVoid,
+            ),
+        }).pipe(Layer.provideMerge(tokensLayer)),
       ),
     );
   }),

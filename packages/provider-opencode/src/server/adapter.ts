@@ -1100,7 +1100,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ...(settingsSecretLiteral(options.settings.serverPassword)
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
-          environment: options.environment,
+          environment: {
+            ...options.environment,
+            ...(!options.settings.serverUrl?.trim() && input.panelEnvironment !== undefined
+              ? yield* input.panelEnvironment(input.threadId)
+              : {}),
+          },
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",
