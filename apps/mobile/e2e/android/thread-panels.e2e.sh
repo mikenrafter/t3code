@@ -68,7 +68,35 @@ end_step
 start_step sheet
 open_status
 wait_ui 'Approve Pilot Alpha[?]'
+if ui has '[(]paused[)]'; then die "the working run was cancelled, so the sheet shows the idle state"; fi
 end_step
+
+# WHY: The review card sits below the fold, and the working-state pair needs it undimmed.
+# catches: a review card that only renders on a stopped thread.
+start_step review-card
+for ((attempt=0; attempt<6; attempt++)); do
+  dump
+  if ui has '^Full view: Review$'; then break; fi
+  device shell input swipe "$center_x" "$((height * 9 / 10))" "$center_x" "$((height / 3))" 400
+done
+wait_ui '^Full view: Review$'
+end_step
+for ((attempt=0; attempt<6; attempt++)); do
+  dump
+  if ui has '^Full view: Questions$'; then break; fi
+  device shell input swipe "$center_x" "$((height / 3))" "$center_x" "$((height * 9 / 10))" 400
+done
+
+if [[ $T3_ANDROID_PILOT_PANELS == panels ]]; then
+  # WHY: A running thread animates, which makes UI dumps flaky. Startup recovery cancels the run,
+  # so the remaining steps compare against the idle state.
+  step=setup-idle
+  stop_server
+  start_server
+  pair_app
+  open_thread "$alpha"
+  open_status
+fi
 
 start_step questions
 tap_match '^Full view: Questions$' button

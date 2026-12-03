@@ -52,6 +52,29 @@ def turn_item(db, thread_id, ordinal, kind, status, at, **fields):
     )
 
 
+def insert_working_run(db):
+    run = dict(
+        id="pilot-panels-run", threadId="pilot-0", ordinal=1,
+        providerInstanceId="codex", modelSelection=model, providerThreadId=None,
+        userMessageId="pilot-0-message-1", rootNodeId=None, activeAttemptId=None,
+        status="running", requestedAt=time_at(-42), startedAt=time_at(-42),
+        completedAt=None, checkpointId=None, contextHandoffId=None,
+    )
+    insert(
+        db, prefix + "runs", run_id=run["id"], thread_id="pilot-0", ordinal=1,
+        provider="codex", status=run["status"], requested_at=run["requestedAt"],
+        payload_json=json.dumps(run),
+    )
+
+
+if sys.argv[2:] == ["working-run"]:
+    # WHY: startup recovery cancels a run seeded before the server starts, so this
+    # one is added to the live database after startup and the app reads it on pairing.
+    with sqlite3.connect(base / "userdata" / "statev2.sqlite", timeout=30) as db:
+        insert_working_run(db)
+    sys.exit(0)
+
+
 with sqlite3.connect(base / "userdata" / "statev2.sqlite") as db:
     insert(
         db, "projection_projects", project_id=project, title="Pilot Project",
@@ -87,7 +110,7 @@ with sqlite3.connect(base / "userdata" / "statev2.sqlite") as db:
                 ("estimate", "agentpace", "APK estimate", "Fresh APK", "APK for thread panels", 10, True, True,
                  dict(startedAt=time_at(-42), p50At=time_at(26), p80At=time_at(56), nowPhase="APK", behindS=720)),
                 ("waiting", "vigil", "Running now", "Sol fix", "Session hold", 30, True, True,
-                 dict(label="Sol fix", startedAt=time_at(-6), expectEndAt=time_at(9), next="APK build")
+                 dict(label="Sol fix", startedAt=time_at(-6), expectEndAt=time_at(21), next="APK build")
                  if number == 0 else dict(label="Idle", startedAt=time_at(-41))),
                 ("review", "review-ledger", "Review", "R2 meets bar", "Review ledger", 40, False, False,
                  dict(axes=["Correctness", "Security", "Tests", "Perf", "Simplicity"], bar=[8, 8, 7, 7, 6],
@@ -120,19 +143,6 @@ with sqlite3.connect(base / "userdata" / "statev2.sqlite") as db:
             interaction_mode="default", created_at=thread["createdAt"], updated_at=updated,
             payload_json=json.dumps(thread),
         )
-        if with_written_panels and number == 0:
-            run = dict(
-                id="pilot-panels-run", threadId=thread_id, ordinal=1,
-                providerInstanceId="codex", modelSelection=model, providerThreadId=None,
-                userMessageId="pilot-0-message-1", rootNodeId=None, activeAttemptId=None,
-                status="waiting", requestedAt=time_at(-42), startedAt=time_at(-42),
-                completedAt=None, checkpointId=None, contextHandoffId=None,
-            )
-            insert(
-                db, prefix + "runs", run_id=run["id"], thread_id=thread_id, ordinal=1,
-                provider="codex", status=run["status"], requested_at=run["requestedAt"],
-                payload_json=json.dumps(run),
-            )
         question_at = time_at(-90)
         request_id = f"{thread_id}-question"
         node_id = f"{thread_id}-node"

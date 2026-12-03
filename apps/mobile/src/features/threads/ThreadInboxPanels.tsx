@@ -1,16 +1,21 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { orderThreadPanels } from "./panels.logic";
+import { orderThreadPanels, threadPanelIsIdle } from "./panels.logic";
 import type { ThreadPanelShell } from "./panels.types";
 import { panelColors } from "./ThreadPanelGraphs";
+
+const idleColor = "#6d6d73";
 
 export function ThreadInboxPanels(props: {
   readonly thread: EnvironmentThreadShell & { readonly panels?: readonly ThreadPanelShell[] };
   readonly queue?: { readonly done: number; readonly total: number } | undefined;
 }) {
+  const gt = useGT();
   const { queue, thread } = props;
+  const idle = threadPanelIsIdle(thread.runtime);
   const panels = orderThreadPanels(thread.panels?.filter((panel) => panel.placement.inbox) ?? [], {
     openQuestionCount: 0,
     workQueueItemCount: queue?.total ?? 0,
@@ -24,16 +29,19 @@ export function ThreadInboxPanels(props: {
       {panels.map((entry) => {
         if (entry.kind === "questions") return null;
         const kind = entry.kind === "written" ? entry.panel.kind : entry.kind;
-        const text =
-          entry.kind === "written"
-            ? entry.panel.short
-            : `☑ ${queue?.done ?? 0}/${queue?.total ?? 0}`;
+        let text = `☑ ${queue?.done ?? 0}/${queue?.total ?? 0}`;
+        if (entry.kind === "written") {
+          const { short } = entry.panel;
+          if (kind === "estimate") text = `⏱ ${short}`;
+          else if (kind === "waiting") text = idle ? `◌ ${gt("Idle")}` : `● ${short}`;
+          else text = short;
+        }
         return (
           <Text
             key={entry.key}
             numberOfLines={1}
             className="text-xs"
-            style={{ color: panelColors[kind] }}
+            style={{ color: idle ? idleColor : panelColors[kind] }}
           >
             {text}
           </Text>

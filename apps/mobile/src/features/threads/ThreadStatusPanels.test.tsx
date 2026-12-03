@@ -106,7 +106,13 @@ const estimate: ThreadPanel = {
   title: "APK estimate",
   source: "agentpace",
   short: "APK",
-  data: { startedAt: updatedAt, p50At: updatedAt, p80At: updatedAt },
+  data: {
+    startedAt: updatedAt,
+    p50At: updatedAt,
+    p80At: updatedAt,
+    nowPhase: "Phase-marker",
+    behindS: 720,
+  },
   updatedAt,
 };
 
@@ -196,6 +202,23 @@ describe("thread status sheet", () => {
     ]);
     expect(screen.container.textContent).toContain("Updated review");
     expect(screen.container.textContent).toContain("Another estimate");
+  });
+
+  // WHY: The signed-off sheet shows plain bordered cards and one estimate value line (v8 .pc, .val).
+  // # catches: a coloured left stripe, a separate phase or behind line, or a text-link Full view.
+  it("draws neutral cards with a one-line estimate and a pill Full view button", () => {
+    using screen = renderPanels();
+    screen.render([estimate, review], { viewUrl: async () => "https://relay.example/view" });
+    act(() => screen.press("Thread status"));
+    const card = screen.container.querySelector<HTMLElement>('[data-testid="thread-panel-estimate"]')!;
+    expect(card.style.borderLeftWidth).toBe("");
+    expect(card.textContent).toContain("· 80% by");
+    expect(card.textContent).toContain("· 12 min behind");
+    expect(card.textContent).not.toContain("Phase-marker");
+    const button = screen.container.querySelector<HTMLElement>(
+      '[aria-label="Full view: Open review"]',
+    )!;
+    expect(button.style.backgroundColor).toBe("rgb(38, 38, 42)");
   });
 
   // WHY: Full view asks for a per-panel signed URL and withholds its control on linked threads.

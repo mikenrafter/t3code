@@ -62,7 +62,7 @@ function QuestionRows(props: {
           <Pressable
             key={question.requestId}
             accessibilityRole="button"
-            className="flex-row items-start gap-2 rounded-xl bg-subtle px-2.5 py-2"
+            className="flex-row items-start gap-2 rounded-xl bg-grouped-card px-2.5 py-2"
             onPress={() => props.onJump(question)}
           >
             <View
@@ -82,6 +82,7 @@ function QuestionRows(props: {
                   : item?.default !== undefined
                     ? gt("Default: {answer}", { answer: item.default })
                     : gt("Waiting on you")}
+                {gt(" · tap to answer")}
               </Text>
             </View>
           </Pressable>
@@ -135,21 +136,17 @@ function WrittenContent(props: { readonly panel: ThreadPanel; readonly now: numb
       return (
         <>
           <Text className="text-[15px] text-foreground">
-            {gt("~{likely} · 80% by {late}", {
-              likely: formatPanelTime(panel.data.p50At),
-              late: formatPanelTime(panel.data.p80At),
-            })}
-          </Text>
-          {panel.data.nowPhase ? (
-            <Text className="text-xs text-foreground-muted">{panel.data.nowPhase}</Text>
-          ) : null}
-          {panel.data.behindS ? (
-            <Text className="text-xs text-foreground-muted">
-              {panel.data.behindS > 0
-                ? gt("{count} min behind", { count: Math.ceil(panel.data.behindS / 60) })
-                : gt("{count} min ahead", { count: Math.ceil(-panel.data.behindS / 60) })}
+            {gt("~{likely}", { likely: formatPanelTime(panel.data.p50At) })}
+            <Text className="text-[12.5px] text-foreground-muted">
+              {" "}
+              {gt("· 80% by {late}", { late: formatPanelTime(panel.data.p80At) })}
+              {panel.data.behindS
+                ? panel.data.behindS > 0
+                  ? ` ${gt("· {count} min behind", { count: Math.ceil(panel.data.behindS / 60) })}`
+                  : ` ${gt("· {count} min ahead", { count: Math.ceil(-panel.data.behindS / 60) })}`
+                : null}
             </Text>
-          ) : null}
+          </Text>
           <EstimateGraph data={panel.data} now={now} />
         </>
       );
@@ -447,7 +444,7 @@ export function ThreadStatusPanels(props: {
                   }
                   onAccessibilityAction={remove}
                   className="gap-2 rounded-2xl border border-border bg-card p-3"
-                  style={{ borderLeftWidth: 3, borderLeftColor: color, opacity: idle ? 0.6 : 1 }}
+                  style={{ opacity: idle ? 0.6 : 1 }}
                 >
                   <View className="flex-row items-center gap-2">
                     <Text
@@ -502,11 +499,10 @@ export function ThreadStatusPanels(props: {
                       accessibilityRole="button"
                       accessibilityLabel={gt("Full view: {title}", { title })}
                       onPress={() => void launch(entry)}
-                      className="self-end py-1"
+                      className="self-end rounded-[9px] px-2.5 py-[5px]"
+                      style={{ backgroundColor: "#26262a" }}
                     >
-                      <Text className="text-[12.5px]" style={{ color: panelColors.waiting }}>
-                        {gt("Full view ›")}
-                      </Text>
+                      <Text className="text-xs text-foreground-muted">{gt("Full view ›")}</Text>
                     </Pressable>
                   ) : null}
                 </Pressable>
@@ -556,6 +552,7 @@ function PanelFullView(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { backgroundColor } = useResolveClassNames("bg-screen");
   const [loadFailed, setLoadFailed] = useState(false);
   const { title, source, age } = props.details;
   const uri = props.view.uri;
@@ -591,6 +588,7 @@ function PanelFullView(props: {
           <WebView
             testID="thread-panel-web-view"
             source={{ uri }}
+            style={{ backgroundColor }}
             originWhitelist={["*"]}
             onShouldStartLoadWithRequest={(request) => isPanelViewNavigation(uri, request.url)}
             onError={() => setLoadFailed(true)}

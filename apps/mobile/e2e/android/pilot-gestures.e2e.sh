@@ -85,8 +85,15 @@ die() { echo "$step: $*" >&2; exit 1; }
 snap() { device exec-out screencap -p > "$evidence/$1.png"; }
 
 dump() {
-  device shell "rm -f '$remote_tree'; uiautomator dump '$remote_tree'" >/dev/null
-  device exec-out cat "$remote_tree" > "$tree"
+  # A running turn animates continuously, so uiautomator may report no idle state; retry until a tree is written.
+  local try
+  for ((try=0; try<8; try++)); do
+    device shell "rm -f '$remote_tree'; uiautomator dump '$remote_tree'" > "$scratch/dump.out" 2>&1 || true
+    device exec-out cat "$remote_tree" > "$tree"
+    grep -q "^<?xml" "$tree" && return 0
+  done
+  cp "$scratch/dump.out" "$evidence/dump-failure.txt"
+  return 1
 }
 
 # Read names and bounds from UIAutomator. React Native exposes either text or content-desc.
@@ -290,11 +297,20 @@ start_recording() {
 
 device shell getprop ro.kernel.qemu | grep -q '^1'
 device install -r "$apk"
+if [[ ${T3_ANDROID_PILOT_PANELS:-} == panels ]]; then
+  # WHY: A running thread animates, and uiautomator then reports no idle state.
+  for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+    device shell settings put global "$scale" 0
+  done
+fi
 settings true
 start_server
 stop_server
 python3 "$fixture_script" "$base" "${T3_ANDROID_PILOT_PANELS:-}"
 start_server
+if [[ ${T3_ANDROID_PILOT_PANELS:-} == panels ]]; then
+  python3 "$fixture_script" "$base" working-run
+fi
 pair_app
 wait_ui '^Needs you [(]3[)]$'
 if [[ ${T3_ANDROID_PILOT_PANELS:-} == panels || ${T3_ANDROID_PILOT_PANELS:-} == derived-panels ]]; then

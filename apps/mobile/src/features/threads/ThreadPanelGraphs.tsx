@@ -31,6 +31,37 @@ export function formatPanelTime(value: DateTime.Utc) {
   });
 }
 
+// Hour and minute without the AM/PM marker, so axis labels stay short.
+export function formatPanelTick(value: DateTime.Utc) {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })
+    .formatToParts(DateTime.toDateUtc(value))
+    .filter((part) => part.type !== "dayPeriod")
+    .map((part) => part.value)
+    .join("")
+    .trim();
+}
+
+function TickLabel(props: {
+  readonly position: number;
+  readonly color?: string;
+  readonly children: string;
+}) {
+  return (
+    <View
+      pointerEvents="none"
+      className="absolute items-center"
+      style={{ left: `${props.position}%`, width: 80, marginLeft: -40 }}
+    >
+      <Text
+        className={props.color ? "text-xs" : "text-xs text-foreground-muted"}
+        style={props.color ? { color: props.color } : undefined}
+      >
+        {props.children}
+      </Text>
+    </View>
+  );
+}
+
 export function PanelRadar(props: { readonly data: ReviewData; readonly mini?: boolean }) {
   const { axes, bar, rounds } = props.data;
   const latest = rounds.at(-1);
@@ -190,14 +221,16 @@ export function EstimateGraph({
           { position: percent(p80), color: panelColors.estimate },
         ]}
       />
-      <View className="flex-row justify-between">
-        <Text className="text-xs text-foreground-muted">{formatPanelTime(data.startedAt)}</Text>
-        <Text className="text-xs" style={{ color: nowColor }}>
-          {gt("now", { $context: "timeline marker" })}
+      <View style={{ height: 16 }}>
+        <Text className="absolute left-0 text-xs text-foreground-muted">
+          {formatPanelTick(data.startedAt)}
         </Text>
-        <Text className="text-xs text-foreground-muted">{formatPanelTime(data.p50At)}</Text>
-        <Text className="text-xs" style={{ color: panelColors.estimate }}>
-          {formatPanelTime(data.p80At)}
+        <TickLabel position={percent(now)} color={nowColor}>
+          {gt("now", { $context: "timeline marker" })}
+        </TickLabel>
+        <TickLabel position={percent(p50)}>{formatPanelTick(data.p50At)}</TickLabel>
+        <Text className="absolute right-0 text-xs" style={{ color: panelColors.estimate }}>
+          {formatPanelTick(data.p80At)}
         </Text>
       </View>
     </View>
