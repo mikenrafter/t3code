@@ -24,6 +24,12 @@ open_status() {
   wait_ui '^Questions$'
 }
 
+close_status() {
+  wait_ui '^Navigate up$'
+  tap_match '^Navigate up$' button
+  wait_ui '^thread-status-bar$'
+}
+
 # WHY: The lab starts disabled and switches only the thread row's queue/progress slot.
 # catches: replacing the row before opt-in, missing the shell summary or duplicating questions.
 start_step inbox-off
@@ -83,7 +89,7 @@ if [[ $T3_ANDROID_PILOT_PANELS == panels ]]; then
   for entry in 'estimate|APK estimate|APK for thread panels' 'waiting|Running now|Session hold' 'review|Review|Review ledger'; do
     IFS='|' read -r key title heading <<< "$entry"
     start_step "$key"
-    open_status
+    if [[ $key == estimate ]]; then open_status; fi
     for ((attempt=0; attempt<6; attempt++)); do
       dump
       if ui has "^Full view: $title$"; then break; fi
@@ -95,8 +101,9 @@ if [[ $T3_ANDROID_PILOT_PANELS == panels ]]; then
     wait_ui "^$heading$"
     end_step
     tap_match '^Close$' button
-    device shell input keyevent KEYCODE_BACK
+    wait_ui '^Navigate up$'
   done
+  close_status
 fi
 
 start_step queue
@@ -108,7 +115,7 @@ wait_ui '^Review round 2$'
 end_step
 
 tap_match '^Close$' button
-device shell input keyevent KEYCODE_BACK
+close_status
 
 if [[ $T3_ANDROID_PILOT_PANELS == panels ]]; then
   # WHY: A stopped thread keeps its dimensions and reports the stored idle age.
@@ -125,7 +132,7 @@ if [[ $T3_ANDROID_PILOT_PANELS == panels ]]; then
   open_status
   wait_ui '^APK estimate$'
   end_step
-  device shell input keyevent KEYCODE_BACK
+  close_status
 
   # WHY: The owner's only written-panel mutation comes from its long-press menu.
   # catches: removing a derived card, removing before confirmation, or stale server state after removal.

@@ -71,8 +71,8 @@ vi.mock("react-native-svg", () => ({
   Polygon: () => null,
   Circle: () => null,
 }));
-vi.mock("@expo/ui/community/masked-view", () => ({
-  MaskedView: ({ children }: { children: ReactNode }) => children,
+vi.mock("uniwind", () => ({
+  useResolveClassNames: () => ({ backgroundColor: "#121213" }),
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,

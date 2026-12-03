@@ -1,4 +1,3 @@
-import { MaskedView } from "@expo/ui/community/masked-view";
 import type { OrchestrationV2WorkQueue, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
@@ -7,6 +6,7 @@ import { Alert, Keyboard, Modal, Pressable, ScrollView, View } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { WebView } from "react-native-webview";
+import { useResolveClassNames } from "uniwind";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -256,6 +256,7 @@ export function ThreadStatusPanels(props: {
 }) {
   const gt = useGT();
   const active = useAppActive();
+  const { backgroundColor } = useResolveClassNames("bg-header");
   const bottom = useSheetContentBottomInset();
   const [sheet, setSheet] = useState(false);
   const [fullView, setFullView] = useState<FullView | null>(null);
@@ -351,23 +352,7 @@ export function ThreadStatusPanels(props: {
           paddingBottom: 4,
         }}
       >
-        <MaskedView
-          style={{ flex: 1, minWidth: 0, overflow: "hidden" }}
-          maskElement={
-            <View className="flex-1 flex-row">
-              <View className="flex-1 bg-white" />
-              <Svg width={18} height="100%">
-                <Defs>
-                  <LinearGradient id="thread-status-edge" x1={0} x2="100%" y1={0} y2={0}>
-                    <Stop offset="0%" stopColor="white" />
-                    <Stop offset="100%" stopColor="white" stopOpacity={0} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill="url(#thread-status-edge)" />
-              </Svg>
-            </View>
-          }
-        >
+        <View className="min-w-0 flex-1 overflow-hidden">
           <View
             className="flex-row items-center gap-3.5"
             style={{ height: THREAD_STATUS_BAR_HEIGHT - 4 }}
@@ -404,7 +389,18 @@ export function ThreadStatusPanels(props: {
               })
             )}
           </View>
-        </MaskedView>
+          <View pointerEvents="none" className="absolute bottom-0 right-0 top-0">
+            <Svg width={18} height="100%">
+              <Defs>
+                <LinearGradient id="thread-status-edge" x1={0} x2="100%" y1={0} y2={0}>
+                  <Stop offset="0%" stopColor={backgroundColor} stopOpacity={0} />
+                  <Stop offset="100%" stopColor={backgroundColor} />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" fill="url(#thread-status-edge)" />
+            </Svg>
+          </View>
+        </View>
         <SymbolView name="chevron.down" size={11} tintColorClassName="accent-foreground-muted" />
       </Pressable>
       {sheet ? (
