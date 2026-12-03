@@ -156,3 +156,12 @@ export type ThreadPanelErrorCode = typeof ThreadPanelErrorCode.Type;
 export class ThreadPanelError extends Schema.TaggedError<ThreadPanelError>()("ThreadPanelError", {
   code: ThreadPanelErrorCode,
 }) {}
+
+/** A waiting panel in vigil's idle form (spec A16) returns when it went idle. */
+export function waitingPanelIdleSince(panel: ThreadPanel): ThreadPanel["updatedAt"] | undefined {
+  return panel.kind === "waiting" &&
+    panel.data.label === "Idle" &&
+    panel.data.expectEndAt === undefined
+    ? panel.data.startedAt
+    : undefined;
+}

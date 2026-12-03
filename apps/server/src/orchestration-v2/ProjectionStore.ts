@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  pendingGuestMessageCount,
+  waitingPanelIdleSince,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -2391,11 +2395,9 @@ function shellFromState(input: {
             short: panel.short,
             placement: panel.placement,
             updatedAt: panel.updatedAt,
-            ...(panel.kind === "waiting" &&
-            panel.data.label === "Idle" &&
-            panel.data.expectEndAt === undefined
-              ? { idleSince: panel.data.startedAt }
-              : {}),
+            ...(waitingPanelIdleSince(panel) === undefined
+              ? {}
+              : { idleSince: waitingPanelIdleSince(panel) }),
           })),
         }),
     ...(input.state.thread.workQueue === undefined

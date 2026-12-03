@@ -1806,6 +1806,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  // Optional only so test layers can omit it; server.ts always provides it.
   const panelTokens = Option.getOrUndefined(
     yield* Effect.serviceOption(ThreadPanelTokens.ThreadPanelTokens),
   );

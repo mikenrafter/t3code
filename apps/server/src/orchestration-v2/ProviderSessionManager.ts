@@ -490,6 +490,7 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      // Optional only so test layers can omit it; server.ts always provides it.
       const panelTokens = Option.getOrUndefined(
         yield* Effect.serviceOption(ThreadPanelTokens.ThreadPanelTokens),
       );

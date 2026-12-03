@@ -34,6 +34,7 @@ export class ThreadPanelTokens extends Context.Service<
     ) => Effect.Effect<ThreadPanelEnvironment | undefined, never, Scope.Scope>;
     readonly bindSession: (scope: Scope.Scope) => Effect.Effect<ProviderPanelSession>;
     readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Authenticates now; the returned effect charges the rate limit, which A8 orders after the count check. */
     readonly authorize: (
       authorization: string | undefined,
       threadId: ThreadId,

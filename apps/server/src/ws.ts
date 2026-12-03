@@ -1608,6 +1608,7 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+      // Optional only so test layers can omit it; server.ts always provides it.
       const threadPanels = Option.getOrUndefined(
         yield* Effect.serviceOption(ThreadPanels.ThreadPanels),
       );
