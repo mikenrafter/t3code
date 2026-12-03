@@ -119,6 +119,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./thread-panels": {
+      "types": "./src/threadPanels.ts",
+      "default": "./src/threadPanels.ts"
+    },
     "./linked-thread": {
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
