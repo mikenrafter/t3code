@@ -106,10 +106,11 @@ const make = Effect.gen(function* () {
     }
     const project = yield* projects.getShell(thread.projectId).pipe(Effect.mapError(internal));
     const projectRoot = Option.getOrUndefined(project)?.workspaceRoot;
+    const workspaceRoot = thread.worktreePath ?? projectRoot;
     const state = hostEnvironment.XDG_STATE_HOME;
     const candidates = [
-      ...(thread.worktreePath === null ? [] : [thread.worktreePath]),
-      ...(projectRoot === undefined ? [] : [projectRoot, `${path.resolve(projectRoot)}.research`]),
+      ...(workspaceRoot === undefined ? [] : [workspaceRoot]),
+      ...(projectRoot === undefined ? [] : [`${path.resolve(projectRoot)}.research`]),
       ...(state === undefined || !path.isAbsolute(state)
         ? []
         : [path.join(state, "agentpace"), path.join(state, "vigil")]),

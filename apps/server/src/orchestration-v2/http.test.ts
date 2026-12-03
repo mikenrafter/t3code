@@ -143,7 +143,7 @@ const rolledBackRun = Schema.decodeSync(OrchestrationV2Run)({
 const serveOrchestrationHttp = (
   allowed: () => boolean,
   getThreadSnapshot?: ThreadManagementService.ThreadManagementServiceShape["getThreadSnapshot"],
-  options?: { workspace?: string; peer?: () => string },
+  options?: { workspace?: string; projectRoot?: string; peer?: () => string },
 ) =>
   Effect.gen(function* () {
     const runtime = ProviderReplayHarness.layerWithRegistry(
@@ -179,6 +179,29 @@ const serveOrchestrationHttp = (
         Layer.provide(NodeCrypto.layer),
       ),
     );
+    if (options?.projectRoot !== undefined) {
+      yield* Context.get(services, ProjectStore.ProjectStoreV2).apply({
+        sequence: 1,
+        eventId: EventId.make("create-panel-project"),
+        aggregateKind: "project",
+        aggregateId: thread.projectId,
+        occurredAt: panelTime,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId: thread.projectId,
+          title: "Panel workspace project",
+          workspaceRoot: options.projectRoot,
+          defaultModelSelection: thread.modelSelection,
+          scripts: [],
+          createdAt: panelTime,
+          updatedAt: panelTime,
+        },
+      });
+    }
     const eventSink = Context.get(services, EventSinkV2);
     yield* eventSink.write({
       events: [
@@ -546,7 +569,11 @@ const waitingPanel = (order = 30) => ({
   data: { label: "Tests", startedAt: panelTime },
 });
 
-const panelRequests = (options?: { workspace?: string; peer?: () => string }) =>
+const panelRequests = (options?: {
+  workspace?: string;
+  projectRoot?: string;
+  peer?: () => string;
+}) =>
   Effect.gen(function* () {
     const { services, handler } = yield* serveOrchestrationHttp(() => true, undefined, options);
     const tokens = Context.get(services, ThreadPanelTokens.ThreadPanelTokens);
@@ -774,17 +801,25 @@ it.effect(
       );
       const directory = yield* Effect.promise(() => Fs.realpath(temporary));
       const workspace = Path.join(directory, "workspace");
-      yield* Effect.promise(() => Fs.mkdir(workspace));
-      const { request, view, panelService } = yield* panelRequests({ workspace });
+      const projectRoot = Path.join(directory, "project");
+      const research = `${projectRoot}.research`;
+      yield* Effect.promise(() =>
+        Promise.all([Fs.mkdir(workspace), Fs.mkdir(projectRoot), Fs.mkdir(research)]),
+      );
+      const { request, view, panelService } = yield* panelRequests({ workspace, projectRoot });
       const file = Path.join(workspace, "panel.html");
       const outside = Path.join(directory, "outside.html");
       const invalid = Path.join(workspace, "plain.txt");
+      const mainCheckout = Path.join(projectRoot, "main.html");
+      const researchFile = Path.join(research, "estimate.html");
       const html = "<!doctype html><script>document.title = 'Ready'</script>";
       yield* Effect.promise(() =>
         Promise.all([
           Fs.writeFile(file, html),
           Fs.writeFile(outside, "Different file"),
           Fs.writeFile(invalid, html),
+          Fs.writeFile(mainCheckout, html),
+          Fs.writeFile(researchFile, html),
         ]),
       );
       const write = (path: string) =>
@@ -806,6 +841,7 @@ it.effect(
       for (const invalidPath of [
         invalid,
         outside,
+        mainCheckout,
         escaped,
         Path.join(linkedParent, "outside.html"),
         upper,
@@ -818,6 +854,7 @@ it.effect(
         expect(rejected.status, invalidPath).toBe(422);
         expect(yield* Effect.promise(() => rejected.json())).toEqual({ code: "panel.html-path" });
       }
+      expect((yield* write(researchFile)).status).toBe(200);
       expect((yield* write(file)).status).toBe(200);
       const { relativeUrl } = yield* panelService.issueViewUrl({
         threadId: thread.id,
