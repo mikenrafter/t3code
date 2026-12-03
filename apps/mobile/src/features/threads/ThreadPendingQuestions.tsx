@@ -16,6 +16,7 @@ export interface OffscreenThreadQuestion {
 
 export function ThreadPendingQuestions(props: {
   readonly questions: readonly OffscreenThreadQuestion[];
+  readonly variant?: "card" | "square";
   readonly onJump: (question: MobileInboxQuestion) => void;
 }) {
   const gt = useGT();

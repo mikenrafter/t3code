@@ -184,6 +184,7 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
   readonly composerGesturesEnabled?: boolean;
+  readonly seenQuestionRequests?: Readonly<Record<string, readonly string[]>>;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
