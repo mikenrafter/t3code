@@ -210,7 +210,9 @@ describe("thread status sheet", () => {
     using screen = renderPanels();
     screen.render([estimate, review], { viewUrl: async () => "https://relay.example/view" });
     act(() => screen.press("Thread status"));
-    const card = screen.container.querySelector<HTMLElement>('[data-testid="thread-panel-estimate"]')!;
+    const card = screen.container.querySelector<HTMLElement>(
+      '[data-testid="thread-panel-estimate"]',
+    )!;
     expect(card.style.borderLeftWidth).toBe("");
     expect(card.textContent).toContain("· 80% by");
     expect(card.textContent).toContain("· 12 min behind");

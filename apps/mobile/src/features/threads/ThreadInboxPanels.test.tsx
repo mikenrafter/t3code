@@ -26,11 +26,7 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 
 const updatedAt = DateTime.makeUnsafe("2026-12-03T10:00:00Z");
-const panel = (
-  kind: ThreadPanelShell["kind"],
-  short: string,
-  order: number,
-): ThreadPanelShell => ({
+const panel = (kind: ThreadPanelShell["kind"], short: string, order: number): ThreadPanelShell => ({
   key: kind,
   kind,
   source: "test",
