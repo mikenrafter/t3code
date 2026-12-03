@@ -3818,7 +3818,9 @@ export const layerWithOptions = (
               return;
             }
             const detached = detachResult.value.entry;
-            if (detached.panelSession !== undefined)
+            // A shared provider may keep the thread loaded with its first shell env, so plain
+            // detaches keep the panel token like the MCP credential; terminal ones revoke it.
+            if (detached.panelSession !== undefined && input.revokeMcpCredential === true)
               yield* detached.panelSession.detach(input.threadId);
             if (
               detached.attachedThreadIds.size === 0 &&
