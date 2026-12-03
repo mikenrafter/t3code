@@ -1872,6 +1872,7 @@ function ThreadDetailBody(
                   />
                   {composerQuestionBanner ? (
                     <View
+                      pointerEvents="box-none"
                       onLayout={(event) =>
                         questionBannerHeight.set(event.nativeEvent.layout.height)
                       }
