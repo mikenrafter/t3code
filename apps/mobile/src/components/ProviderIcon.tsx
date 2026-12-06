@@ -68,11 +68,14 @@ function AcpRegistryProviderIcon(props: {
   );
 }
 
+function customProviderIconUrl(props: ProviderIconProps): string | null {
+  return props.provider === "acpRegistry" && resolveOfficialAcpRegistryIconUrl(props.iconUrl)
+    ? null
+    : normalizeProviderIconUrl(props.iconUrl);
+}
+
 export function ProviderIcon(props: ProviderIconProps) {
-  const iconUrl =
-    props.provider === "acpRegistry" && resolveOfficialAcpRegistryIconUrl(props.iconUrl)
-      ? null
-      : normalizeProviderIconUrl(props.iconUrl);
+  const iconUrl = customProviderIconUrl(props);
   const [image, setImage] = useState<{ url: string; loaded: boolean } | null>(null);
   const currentImage = image?.url === iconUrl ? image : null;
   const size = props.size ?? 16;
@@ -209,7 +212,7 @@ export function ProviderInstanceIcon(props: {
       <View style={{ opacity: 0.6 }}>
         <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={props.size} />
       </View>
-      {props.showBadge ? (
+      {props.showBadge && !customProviderIconUrl(props) ? (
         // An absolute badge alone is capped at icon width and clips initials.
         <View
           pointerEvents="none"
