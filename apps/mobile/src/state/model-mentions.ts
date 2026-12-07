@@ -28,7 +28,8 @@ const modelMentionsAtom = Atom.family((key: string) => {
           model.source === next.source &&
           model.label === next.label &&
           model.providerLabel === next.providerLabel &&
-          model.iconUrl === next.iconUrl
+          model.iconUrl === next.iconUrl &&
+          model.instanceIconUrl === next.instanceIconUrl
         );
       })
       ? previous

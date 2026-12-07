@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useId, useState } from "react";
+import { useId } from "react";
 import {
   resolveOfficialAcpRegistryIconUrl,
   officialAcpRegistryIconUrlForAgentId,
@@ -9,6 +9,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { ACPRegistryIcon } from "../Icons";
+import { ProviderIconImage } from "../chat/ProviderIconImage";
 
 const ACP_REGISTRY_ICON_CACHE = "t3-acp-registry-icons-v1";
 const MAX_ICON_BYTES = 512 * 1_024;
@@ -113,11 +114,9 @@ export function AcpRegistryAgentIcon({
     useAtomValue(iconUrl === null ? NO_ICON_SOURCE_ATOM : acpRegistryIconSourceAtom(iconUrl)),
     () => null,
   );
-  const [image, setImage] = useState<{
-    readonly source: string;
-    readonly status: "loaded" | "failed";
-  } | null>(null);
-  const status = source !== null && image?.source === source ? image.status : "loading";
+  const fallback = (
+    <ACPRegistryIcon className={cn("size-4", fallbackClassName)} data-slot="acp-icon-fallback" />
+  );
 
   return (
     <span
@@ -137,27 +136,17 @@ export function AcpRegistryAgentIcon({
           </filter>
         </defs>
       </svg>
-      {status !== "loaded" ? (
-        <ACPRegistryIcon
-          className={cn("size-4", fallbackClassName)}
-          data-slot="acp-icon-fallback"
-        />
-      ) : null}
-      {source !== null && status !== "failed" ? (
-        <img
-          alt=""
-          className={cn(
-            "size-full object-contain",
-            status !== "loaded" && "invisible absolute inset-0",
-          )}
+      {source === null ? (
+        fallback
+      ) : (
+        <ProviderIconImage
+          key={source}
+          source={source}
+          fallback={fallback}
+          className="size-full"
           style={{ filter: `url(#${colorFilterId})` }}
-          decoding="async"
-          referrerPolicy="no-referrer"
-          src={source}
-          onError={() => setImage({ source, status: "failed" })}
-          onLoad={() => setImage({ source, status: "loaded" })}
         />
-      ) : null}
+      )}
     </span>
   );
 }

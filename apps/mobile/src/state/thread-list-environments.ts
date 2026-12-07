@@ -10,7 +10,13 @@ import { recoveryChatsEnabled } from "@t3tools/client-runtime/state/recovery-cha
 
 export type ThreadListProvider = Pick<
   ServerProvider,
-  "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
+  | "instanceId"
+  | "driver"
+  | "enabled"
+  | "displayName"
+  | "accentColor"
+  | "iconUrl"
+  | "instanceIconUrl"
 >;
 
 const capabilityKeys = ["threadAutoSettleOptOut"] as const;
@@ -19,13 +25,14 @@ function selectEnvironment(config: ServerConfig, isConnected: boolean) {
   return {
     isConnected,
     providers: config.providers.map(
-      ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
+      ({ instanceId, driver, enabled, displayName, accentColor, iconUrl, instanceIconUrl }) => ({
         instanceId,
         driver,
         enabled,
         displayName,
         accentColor,
         iconUrl,
+        instanceIconUrl,
       }),
     ),
     machineKind: resolveEnvironmentMachineKind(config),
@@ -51,7 +58,8 @@ function sameProviders(
         provider.enabled === other.enabled &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
-        provider.iconUrl === other.iconUrl
+        provider.iconUrl === other.iconUrl &&
+        provider.instanceIconUrl === other.instanceIconUrl
       );
     })
   );

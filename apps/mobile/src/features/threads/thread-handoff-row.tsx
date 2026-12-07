@@ -196,6 +196,7 @@ function HandoffEndpoint(props: {
         <ProviderInstanceIcon
           provider={provider.driver}
           iconUrl={provider.iconUrl}
+          instanceIconUrl={provider.instanceIconUrl}
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
@@ -206,6 +207,7 @@ function HandoffEndpoint(props: {
         <ProviderIcon
           provider={provider?.driver ?? props.instanceId}
           iconUrl={provider?.iconUrl}
+          instanceIconUrl={provider?.instanceIconUrl}
           size={12}
         />
       )}

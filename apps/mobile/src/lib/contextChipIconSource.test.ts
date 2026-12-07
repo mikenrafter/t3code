@@ -21,6 +21,19 @@ describe("modelChipIcon", () => {
     expect(modelChipIcon({ driver: "unknown" })).toEqual({ source: "bot.png", tintsIcon: true });
   });
 
+  it("prefers the configured instance icon over the driver image", () => {
+    expect(
+      modelChipIcon({
+        driver: "codex",
+        iconUrl: "https://example.com/driver.png",
+        instanceIconUrl: "https://example.com/instance.png",
+      }),
+    ).toEqual({
+      source: { uri: "https://example.com/instance.png" },
+      tintsIcon: false,
+    });
+  });
+
   it("never hands a native chip an SVG it cannot decode", () => {
     for (const iconUrl of [
       "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",

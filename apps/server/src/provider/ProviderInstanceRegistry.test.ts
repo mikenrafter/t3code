@@ -357,39 +357,44 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([{ displayName: "Renamed" }, { accentColor: "#ff0000" }])(
-    "keeps the live instance when only %o changes",
-    (presentation) =>
-      Effect.gen(function* () {
-        let closed = 0;
-        const driver: typeof CodexDriver = {
-          ...CodexDriver,
-          create: (input) =>
-            Effect.gen(function* () {
-              const instance = yield* CodexDriver.create(input);
-              yield* Effect.addFinalizer(() => Effect.sync(() => closed++));
-              return instance;
-            }),
-        };
-        const instanceId = ProviderInstanceId.make("account-a");
-        const entry = {
-          driver: CodexDriver.driverKind,
-          enabled: false,
-          displayName: "Account A",
-          config: makeCodexConfig({}),
-        };
-        const { registry, mutator } = yield* makeProviderInstanceRegistry({
-          drivers: [driver],
-          configMap: { [instanceId]: entry },
-        });
-        const instance = yield* registry.getInstance(instanceId);
-        const changes = yield* registry.subscribeChanges;
-        yield* mutator.reconcile({ [instanceId]: { ...entry, ...presentation } });
-        expect(closed).toBe(0);
-        expect(yield* registry.getInstance(instanceId)).toBe(instance);
-        yield* PubSub.take(changes);
-        expect(yield* instance!.snapshot.getSnapshot).toMatchObject(presentation);
-      }).pipe(Effect.provide(layerTest)),
+  it.effect.each([
+    { config: { displayName: "Renamed" }, snapshot: { displayName: "Renamed" } },
+    { config: { accentColor: "#ff0000" }, snapshot: { accentColor: "#ff0000" } },
+    {
+      config: { iconUrl: "https://example.com/icon.png" },
+      snapshot: { instanceIconUrl: "https://example.com/icon.png" },
+    },
+  ])("keeps the live instance when only %o changes", (presentation) =>
+    Effect.gen(function* () {
+      let closed = 0;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            const instance = yield* CodexDriver.create(input);
+            yield* Effect.addFinalizer(() => Effect.sync(() => closed++));
+            return instance;
+          }),
+      };
+      const instanceId = ProviderInstanceId.make("account-a");
+      const entry = {
+        driver: CodexDriver.driverKind,
+        enabled: false,
+        displayName: "Account A",
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const instance = yield* registry.getInstance(instanceId);
+      const changes = yield* registry.subscribeChanges;
+      yield* mutator.reconcile({ [instanceId]: { ...entry, ...presentation.config } });
+      expect(closed).toBe(0);
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
+      yield* PubSub.take(changes);
+      expect(yield* instance!.snapshot.getSnapshot).toMatchObject(presentation.snapshot);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("restores the default Pi name after clearing a saved custom label", () =>

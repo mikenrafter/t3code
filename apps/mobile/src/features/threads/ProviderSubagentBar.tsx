@@ -2,7 +2,12 @@ import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  type EnvironmentId,
+  type ThreadId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -15,7 +20,7 @@ import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export function ProviderSubagentBar(props: {
-  readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
+  readonly provider: Pick<ServerProvider, "driver" | "iconUrl" | "instanceIconUrl"> | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
@@ -46,6 +51,7 @@ export function ProviderSubagentBar(props: {
           {props.provider ? (
             <ProviderIcon
               iconUrl={props.provider.iconUrl}
+              instanceIconUrl={props.provider.instanceIconUrl}
               provider={props.provider.driver}
               size={16}
             />

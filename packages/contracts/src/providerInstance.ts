@@ -75,11 +75,32 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+const MAX_HTTPS_ICON_URL_LENGTH = 2_048;
+const MAX_DATA_ICON_URL_LENGTH = 64 * 1_024;
+
+export const ProviderInstanceIconUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(MAX_DATA_ICON_URL_LENGTH),
+);
+
+/** Resolve an operator-configured URL for use as an image source. */
+export function resolveProviderInstanceIconUrl(url: string | null | undefined): string | null {
+  if (!url || url.length > MAX_DATA_ICON_URL_LENGTH) return null;
+  if (/^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,./is.test(url)) return url;
+  if (url.length > MAX_HTTPS_ICON_URL_LENGTH || !/^https:\/\//i.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  iconUrl: Schema.optional(ProviderInstanceIconUrl),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),

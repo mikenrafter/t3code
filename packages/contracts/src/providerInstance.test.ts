@@ -1,9 +1,45 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ProviderInstanceEnvironmentVariable } from "./providerInstance.ts";
+import {
+  ProviderInstanceConfig,
+  ProviderInstanceEnvironmentVariable,
+  resolveProviderInstanceIconUrl,
+} from "./providerInstance.ts";
 
 const decodeEnvironmentVariable = Schema.decodeUnknownSync(ProviderInstanceEnvironmentVariable);
+
+describe("ProviderInstanceConfig", () => {
+  it.each(["https://example.com/icon.png", "data:image/png;base64,AA=="])(
+    "preserves a configured icon %s when decoding settings",
+    (iconUrl) => {
+      const decode = Schema.decodeUnknownSync(ProviderInstanceConfig);
+      expect(decode({ driver: "claudeAgent", iconUrl }).iconUrl).toBe(iconUrl);
+    },
+  );
+
+  it("resolves only bounded HTTPS URLs and image data URIs", () => {
+    expect(
+      [
+        "https://example.com/icon.png",
+        "data:image/png;base64,AA==",
+        "http://example.com/icon.png",
+        "data:text/html,content",
+        "https://",
+        "https://example.com/" + "x".repeat(2_048),
+        "data:image/png;base64," + "A".repeat(65_536),
+      ].map(resolveProviderInstanceIconUrl),
+    ).toEqual([
+      "https://example.com/icon.png",
+      "data:image/png;base64,AA==",
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+});
 
 describe("ProviderInstanceEnvironmentVariable", () => {
   it("treats a stored reference as sensitive even when the flag is missing or false", () => {

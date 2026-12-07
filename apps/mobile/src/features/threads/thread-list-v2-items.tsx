@@ -923,17 +923,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
-  const providerIconUrl = props.providers?.find(
+  const provider = props.providers?.find(
     (candidate) =>
       candidate.instanceId ===
       (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
-  )?.iconUrl;
+  );
 
   const providerInstance = props.providerInstance;
   const providerNameLabel = providerInstance
     ? providerInstanceNameLabel({
         provider: providerInstance.driverKind,
-        iconUrl: providerIconUrl,
+        iconUrl: provider?.iconUrl,
+        instanceIconUrl: provider?.instanceIconUrl,
         displayName: providerInstance.displayName,
         showBadge: providerInstance.showBadge,
       })
@@ -1765,7 +1766,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         {providerInstance ? (
           <View className="flex-row items-center">
             <ProviderInstanceIcon
-              iconUrl={providerIconUrl}
+              iconUrl={provider?.iconUrl}
+              instanceIconUrl={provider?.instanceIconUrl}
               provider={providerInstance.driverKind}
               size={14}
               displayName={providerInstance.displayName}

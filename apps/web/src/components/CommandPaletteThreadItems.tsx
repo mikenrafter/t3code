@@ -173,6 +173,7 @@ function useThreadActionItems(input: {
             }
             acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
             acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
+            iconUrl={providerEntry?.iconUrl}
           />
         );
       },

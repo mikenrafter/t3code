@@ -58,6 +58,19 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
   capabilities: {},
 });
 
+describe("deriveProviderInstanceEntries", () => {
+  it("carries a configured icon for a custom Claude instance", () => {
+    const iconUrl = "https://example.com/relay.png";
+    const [entry] = deriveProviderInstanceEntries([
+      {
+        ...provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "relay" }),
+        instanceIconUrl: iconUrl,
+      },
+    ]);
+    expect(entry?.iconUrl).toBe(iconUrl);
+  });
+});
+
 describe("isProviderInstancePickerReady", () => {
   it("rejects a disabled instance even while its last probe status is ready", () => {
     const [entry] = deriveProviderInstanceEntries([

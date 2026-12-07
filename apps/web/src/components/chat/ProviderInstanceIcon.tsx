@@ -6,7 +6,7 @@ import {
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, resolveProviderInstanceIconUrl } from "@t3tools/contracts";
 import {
   AnthropicIcon,
   AntigravityIcon,
@@ -19,6 +19,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
+import { ProviderIconImage } from "./ProviderIconImage";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {
   AcpRegistryAgentIcon,
@@ -92,6 +93,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
+  iconUrl?: string | undefined;
   showBadge?: boolean;
   badgeContent?: "initials" | "none";
   size?: "default" | "compact";
@@ -121,6 +123,50 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     iconUrl: props.acpRegistryIconUrl,
   });
 
+  const iconUrl = resolveProviderInstanceIconUrl(props.iconUrl);
+  const fallback = isAcpRegistry ? (
+    <AcpRegistryAgentIcon
+      className={cn("size-5 rounded-none bg-transparent", iconClassName)}
+      fallbackClassName="size-full"
+      icon={acpRegistryIconUrl}
+    />
+  ) : isCustomEndpoint ? (
+    // The tile is a size container: below ~18px it keeps one letter and drops the mark.
+    <span
+      className={cn(
+        "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
+        iconClassName,
+      )}
+      aria-hidden
+    >
+      {Array.from(providerInstanceInitials(props.displayName))[0]}
+      <span className="@max-[1.1rem]:hidden">
+        {Array.from(providerInstanceInitials(props.displayName)).slice(1).join("")}
+      </span>
+      <span
+        className={cn(
+          "pointer-events-none absolute right-[-0.3125rem] bottom-[-0.3125rem] z-10 flex size-3 items-center justify-center rounded-full border bg-card text-foreground shadow-sm @max-[1.1rem]:hidden",
+          props.badgeClassName,
+        )}
+        style={{ borderColor: indicatorBackground }}
+      >
+        <OpenAI className="size-2" />
+      </span>
+    </span>
+  ) : packageIcon ? (
+    <ProviderPackageIcon
+      icon={packageIcon}
+      className={cn("size-5 shrink-0", iconClassName)}
+      aria-hidden
+    />
+  ) : Icon ? (
+    <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
+  ) : (
+    <span className={cn("text-3xs font-semibold leading-none", iconClassName)}>
+      {providerInstanceInitials(props.displayName)}
+    </span>
+  );
+
   return (
     <span
       className={cn(
@@ -130,47 +176,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
-        <AcpRegistryAgentIcon
-          className={cn("size-5 rounded-none bg-transparent", iconClassName)}
-          fallbackClassName="size-full"
-          icon={acpRegistryIconUrl}
-        />
-      ) : isCustomEndpoint ? (
-        // The tile is a size container: below ~18px it keeps one letter and drops the mark.
-        <span
-          className={cn(
-            "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
-            iconClassName,
-          )}
-          aria-hidden
-        >
-          {Array.from(providerInstanceInitials(props.displayName))[0]}
-          <span className="@max-[1.1rem]:hidden">
-            {Array.from(providerInstanceInitials(props.displayName)).slice(1).join("")}
-          </span>
-          <span
-            className={cn(
-              "pointer-events-none absolute right-[-0.3125rem] bottom-[-0.3125rem] z-10 flex size-3 items-center justify-center rounded-full border bg-card text-foreground shadow-sm @max-[1.1rem]:hidden",
-              props.badgeClassName,
-            )}
-            style={{ borderColor: indicatorBackground }}
-          >
-            <OpenAI className="size-2" />
-          </span>
-        </span>
-      ) : packageIcon ? (
-        <ProviderPackageIcon
-          icon={packageIcon}
+      {iconUrl ? (
+        <ProviderIconImage
+          key={iconUrl}
+          source={iconUrl}
+          fallback={fallback}
           className={cn("size-5 shrink-0", iconClassName)}
-          aria-hidden
         />
-      ) : Icon ? (
-        <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : (
-        <span className={cn("text-3xs font-semibold leading-none", iconClassName)}>
-          {providerInstanceInitials(props.displayName)}
-        </span>
+        fallback
       )}
       {isCustomEndpoint ? null : props.showBadge ? (
         <span

@@ -34,6 +34,7 @@ export interface SelectableMarkdownModel {
   readonly providerLabel: string;
   readonly driver: string;
   readonly iconUrl?: string | undefined;
+  readonly instanceIconUrl?: string | undefined;
 }
 
 export interface MarkdownImageRequest {

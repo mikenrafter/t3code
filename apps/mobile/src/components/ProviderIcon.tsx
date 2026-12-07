@@ -6,8 +6,11 @@ import {
   providerAccentForegroundColor,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { useId, useState } from "react";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import { type ReactNode, useId, useState } from "react";
+import {
+  resolveOfficialAcpRegistryIconUrl,
+  resolveProviderInstanceIconUrl,
+} from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
@@ -16,6 +19,7 @@ import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provi
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
+  readonly instanceIconUrl?: string | null | undefined;
   readonly size?: number;
 };
 
@@ -30,12 +34,13 @@ function AcpRegistryFallbackIcon(props: { readonly color: string; readonly size:
   );
 }
 
-function AcpRegistryProviderIcon(props: {
-  readonly color: string;
-  readonly iconUrl: string | null | undefined;
+function ProviderIconImage(props: {
+  readonly iconUrl: string;
+  readonly fallback: ReactNode;
   readonly size: number;
+  readonly tintColor?: string;
 }) {
-  const iconUrl = resolveOfficialAcpRegistryIconUrl(props.iconUrl);
+  const { iconUrl } = props;
   const [image, setImage] = useState<{
     readonly iconUrl: string;
     readonly status: "loaded" | "failed";
@@ -45,8 +50,8 @@ function AcpRegistryProviderIcon(props: {
 
   return (
     <View style={{ width: props.size, height: props.size }}>
-      {!loaded ? <AcpRegistryFallbackIcon color={props.color} size={props.size} /> : null}
-      {iconUrl !== null && currentImage?.status !== "failed" ? (
+      {!loaded ? props.fallback : null}
+      {currentImage?.status !== "failed" ? (
         <Image
           accessibilityIgnoresInvertColors
           cachePolicy="memory-disk"
@@ -58,7 +63,7 @@ function AcpRegistryProviderIcon(props: {
             width: props.size,
             height: props.size,
             opacity: loaded ? 1 : 0,
-            tintColor: props.color,
+            tintColor: props.tintColor,
           }}
           onError={() => setImage({ iconUrl, status: "failed" })}
           onLoad={() => setImage({ iconUrl, status: "loaded" })}
@@ -69,6 +74,16 @@ function AcpRegistryProviderIcon(props: {
 }
 
 export function ProviderIcon(props: ProviderIconProps) {
+  const iconUrl = resolveProviderInstanceIconUrl(props.instanceIconUrl);
+  const fallback = <ProviderDriverIcon {...props} />;
+  return iconUrl ? (
+    <ProviderIconImage iconUrl={iconUrl} fallback={fallback} size={props.size ?? 16} />
+  ) : (
+    fallback
+  );
+}
+
+function ProviderDriverIcon(props: ProviderIconProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const gradientId = useId();
@@ -85,7 +100,13 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
   if (props.provider === "acpRegistry") {
-    return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
+    const iconUrl = resolveOfficialAcpRegistryIconUrl(props.iconUrl);
+    const fallback = <AcpRegistryFallbackIcon color={mono} size={size} />;
+    return iconUrl ? (
+      <ProviderIconImage iconUrl={iconUrl} fallback={fallback} size={size} tintColor={mono} />
+    ) : (
+      fallback
+    );
   }
 
   if (props.provider === "claudeAgent") {
@@ -157,11 +178,13 @@ export function ProviderIcon(props: ProviderIconProps) {
 export function providerInstanceNameLabel(props: {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
+  readonly instanceIconUrl?: string | null | undefined;
   readonly displayName: string;
   readonly showBadge: boolean;
 }): string | null {
   return props.showBadge &&
     props.provider === "acpRegistry" &&
+    resolveProviderInstanceIconUrl(props.instanceIconUrl) === null &&
     resolveOfficialAcpRegistryIconUrl(props.iconUrl) === null
     ? props.displayName
     : null;
@@ -169,6 +192,7 @@ export function providerInstanceNameLabel(props: {
 
 export function ProviderInstanceIcon(props: {
   readonly iconUrl?: string | null;
+  readonly instanceIconUrl?: string | null | undefined;
   readonly provider: string | null | undefined;
   readonly size?: number;
   readonly displayName: string;
@@ -180,7 +204,12 @@ export function ProviderInstanceIcon(props: {
   return (
     <View style={{ position: "relative" }}>
       <View style={{ opacity: 0.6 }}>
-        <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={props.size} />
+        <ProviderIcon
+          iconUrl={props.iconUrl}
+          instanceIconUrl={props.instanceIconUrl}
+          provider={props.provider}
+          size={props.size}
+        />
       </View>
       {props.showBadge ? (
         // An absolute badge alone is capped at icon width and clips initials.

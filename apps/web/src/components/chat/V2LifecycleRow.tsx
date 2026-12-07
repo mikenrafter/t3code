@@ -245,6 +245,7 @@ function SubagentAvatar({
   driver,
   displayName,
   iconUrl,
+  instanceIconUrl,
   accentColor,
   showBadge,
   anyInstanceBadge,
@@ -254,6 +255,7 @@ function SubagentAvatar({
   driver?: ProviderDriverKind | undefined;
   displayName?: string | undefined;
   iconUrl?: string | undefined;
+  instanceIconUrl?: string | undefined;
   accentColor?: string | undefined;
   showBadge: boolean;
   anyInstanceBadge: boolean;
@@ -274,6 +276,7 @@ function SubagentAvatar({
           displayName={displayName ?? driver}
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
+          iconUrl={instanceIconUrl}
           showBadge={showBadge}
           size="compact"
           className="z-auto"
@@ -345,12 +348,18 @@ export function EnvironmentSubagentAvatar({
     (providers) =>
       providers?.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
   );
+  const instanceIconUrl = useAtomValue(
+    providersAtom,
+    (providers) =>
+      providers?.find((provider) => provider.instanceId === providerInstanceId)?.instanceIconUrl,
+  );
   return (
     <SubagentAvatar
       {...props}
       driver={providerDriver ?? (remote === undefined ? driver : undefined)}
       displayName={displayName}
       iconUrl={iconUrl}
+      instanceIconUrl={instanceIconUrl}
       accentColor={accentColor}
       showBadge={showBadge}
       anyInstanceBadge={anyInstanceBadge}
@@ -763,6 +772,7 @@ function HandoffEndpoint(props: {
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
+            iconUrl={entry?.iconUrl}
             showBadge={showBadge}
             size="compact"
             iconClassName={cn(showBadge && "opacity-60")}

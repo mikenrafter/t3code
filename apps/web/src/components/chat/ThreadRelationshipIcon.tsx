@@ -82,6 +82,7 @@ export function ThreadRelationshipIcon({
           accentColor={entry?.accentColor}
           acpRegistryAgentId={entry?.acpRegistryAgentId}
           acpRegistryIconUrl={entry?.acpRegistryIconUrl ?? provider?.iconUrl}
+          iconUrl={entry?.iconUrl ?? provider?.instanceIconUrl}
           showBadge={showInstanceBadge}
           size="compact"
           iconClassName={iconClassName}

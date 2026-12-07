@@ -1058,6 +1058,7 @@ export function ProviderInstanceCard({
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
       accentColor={accentColor}
+      iconUrl={instance.iconUrl}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
           ? undefined
