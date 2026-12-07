@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -3085,6 +3086,61 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isUndefined(persisted.projectSettingsOverrides[legacyProject]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
+
+  // An unrecognized presentation setting must not switch off Linked environments on restart.
+  it.effect("drops invalid provider icons on load and keeps the rest of settings.json", () => {
+    const warnings: unknown[] = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+    return Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          linkedEnvironmentsEnabled: true,
+          providerInstances: {
+            unknownBrand: {
+              driver: "claudeAgent",
+              displayName: "Custom Claude",
+              iconUrl: "builtin:constructor",
+            },
+            wrongType: { driver: "codex", iconUrl: { url: "https://example.com/icon.png" } },
+            wrongScheme: { driver: "codex", iconUrl: "file:///home/mini/icon.png" },
+            openrouter: { driver: "claudeAgent", iconUrl: "builtin:openrouter" },
+          },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      assert.isTrue(settings.linkedEnvironmentsEnabled);
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("unknownBrand")], {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Custom Claude",
+      });
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("wrongType")], {
+        driver: ProviderDriverKind.make("codex"),
+      });
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("wrongScheme")], {
+        driver: ProviderDriverKind.make("codex"),
+      });
+      assert.equal(
+        settings.providerInstances[ProviderInstanceId.make("openrouter")]?.iconUrl,
+        "builtin:openrouter",
+      );
+      assert.deepEqual(warnings, [
+        [
+          "Ignoring invalid provider instance icon URLs",
+          { instanceIds: ["unknownBrand", "wrongType", "wrongScheme"] },
+        ],
+      ]);
+    }).pipe(
+      Effect.provide(layerServerSettings()),
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+  });
 
   it.effect.each([
     { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },

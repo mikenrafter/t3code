@@ -75,12 +75,50 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
-export function normalizeProviderIconUrl(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  if (!trimmed || trimmed.length > 2_048) return null;
+const MAX_HTTPS_ICON_URL_LENGTH = 2_048;
+export const MAX_PROVIDER_ICON_URL_LENGTH = 64 * 1_024;
+
+const BuiltinProviderIconKey = Schema.Literals([
+  "codex",
+  "claudeAgent",
+  "antigravity",
+  "openai",
+  "anthropic",
+  "openrouter",
+  "ollama",
+]);
+export type BuiltinProviderIconKey = typeof BuiltinProviderIconKey.Type;
+export const isBuiltinProviderIconKey = Schema.is(BuiltinProviderIconKey);
+
+export function resolveBuiltinProviderIconKey(
+  url: string | null | undefined,
+): BuiltinProviderIconKey | null {
+  if (!url?.startsWith("builtin:")) return null;
+  const key = url.slice("builtin:".length);
+  return isBuiltinProviderIconKey(key) ? key : null;
+}
+
+export function normalizeProviderIconUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_PROVIDER_ICON_URL_LENGTH) return null;
+  if (resolveBuiltinProviderIconKey(trimmed) !== null) return trimmed;
+  const dataImage =
+    /^data:image\/[a-z0-9.+-]+(?:;[a-z0-9!#$&^_.+-]+=[^,;]*)*(;base64)?,(.+)$/is.exec(trimmed);
+  if (dataImage) {
+    const [, base64, payload = ""] = dataImage;
+    const valid = base64
+      ? /^(?:[a-z0-9+/]{4})*(?:[a-z0-9+/]{2}(?:==)?|[a-z0-9+/]{3}=?)?$/i.test(payload)
+      : !/%(?![0-9a-f]{2})/i.test(payload);
+    return valid ? trimmed : null;
+  }
+  if (trimmed.length > MAX_HTTPS_ICON_URL_LENGTH) return null;
   try {
     const url = new URL(trimmed);
-    return url.protocol === "https:" && !url.username && !url.password && url.href.length <= 2_048
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      url.href.length <= MAX_HTTPS_ICON_URL_LENGTH
       ? url.href
       : null;
   } catch {
@@ -89,7 +127,7 @@ export function normalizeProviderIconUrl(value: string | null | undefined): stri
 }
 
 const ProviderIconUrl = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(2_048),
+  Schema.isMaxLength(MAX_PROVIDER_ICON_URL_LENGTH),
   Schema.makeFilter((value) => normalizeProviderIconUrl(value) !== null),
 );
 

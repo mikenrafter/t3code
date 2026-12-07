@@ -7,11 +7,20 @@ import {
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
-import { normalizeProviderIconUrl, resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import {
+  type BuiltinProviderIconKey,
+  normalizeProviderIconUrl,
+  resolveBuiltinProviderIconKey,
+  resolveOfficialAcpRegistryIconUrl,
+} from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
-import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import {
+  builtinProviderBrandIcons,
+  getProviderClient,
+  openRouterIcon,
+} from "@t3tools/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
@@ -69,16 +78,22 @@ function AcpRegistryProviderIcon(props: {
 }
 
 function customProviderIconUrl(props: ProviderIconProps): string | null {
-  return props.provider === "acpRegistry" && resolveOfficialAcpRegistryIconUrl(props.iconUrl)
+  const iconUrl = normalizeProviderIconUrl(props.iconUrl);
+  return props.provider === "acpRegistry" && resolveOfficialAcpRegistryIconUrl(iconUrl)
     ? null
-    : normalizeProviderIconUrl(props.iconUrl);
+    : iconUrl;
 }
 
 export function ProviderIcon(props: ProviderIconProps) {
-  const iconUrl = customProviderIconUrl(props);
+  const override = customProviderIconUrl(props);
+  const builtinKey = resolveBuiltinProviderIconKey(override);
+  const iconUrl = builtinKey ? null : override;
   const [image, setImage] = useState<{ url: string; loaded: boolean } | null>(null);
   const currentImage = image?.url === iconUrl ? image : null;
   const size = props.size ?? 16;
+  if (builtinKey) {
+    return <DefaultProviderIcon provider={builtinKey} size={size} builtinKey={builtinKey} />;
+  }
   if (!iconUrl || currentImage?.loaded === false) return <DefaultProviderIcon {...props} />;
   const loaded = currentImage?.loaded === true;
   return (
@@ -98,7 +113,9 @@ export function ProviderIcon(props: ProviderIconProps) {
   );
 }
 
-function DefaultProviderIcon(props: ProviderIconProps) {
+function DefaultProviderIcon(
+  props: ProviderIconProps & { readonly builtinKey?: BuiltinProviderIconKey },
+) {
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const gradientId = useId();
@@ -130,7 +147,8 @@ function DefaultProviderIcon(props: ProviderIconProps) {
   }
 
   const packageIcon =
-    props.provider === "openrouter" ? openRouterIcon : getProviderClient(props.provider)?.icon;
+    (props.builtinKey ? builtinProviderBrandIcons.get(props.builtinKey) : undefined) ??
+    (props.provider === "openrouter" ? openRouterIcon : getProviderClient(props.provider)?.icon);
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;

@@ -99,10 +99,11 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 - **Multiple instances**: Add extra provider instances for separate accounts, API keys, or custom endpoints (mark secret env vars as sensitive).
 
 To tell instances of the same provider apart, set an instance's **Icon** to an
-HTTPS image URL. Every client connected to that environment shows it, including
-mobile. **Reset** restores the provider's icon, which also appears whenever the
-image cannot load.
-
+HTTPS image URL, an image data URL, or a built-in icon such as `builtin:openrouter`.
+The same value goes in `providerInstances.<id>.iconUrl` in `settings.json`.
+Supported built-in keys are `codex`, `claudeAgent`, `antigravity`, `openai`,
+`anthropic`, `openrouter`, and `ollama`. **Reset** restores the provider's icon,
+which also appears if the override is invalid or the image cannot load.
 
 ### Provider check timeouts
 

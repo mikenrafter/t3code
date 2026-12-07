@@ -3,6 +3,7 @@ import {
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
+  normalizeProviderIconUrl,
   ProjectId,
   ProjectScript,
   keepUnknownOverrideKeys,
@@ -450,9 +451,9 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  return managed.applyLocks(
-    Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
-  );
+  if (Option.isNone(raw)) return managed.applyLocks(managed.defaults);
+  const file = yield* decodeSettingsFile(raw.value, managed);
+  return managed.applyLocks(file.settings);
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 const LegacyProviderSettingsJson = fromLenientJson(
   Schema.Struct({
@@ -515,18 +516,39 @@ function readMcpServerSnippets(file: unknown): unknown {
   });
 }
 
-/**
- * A settings file as the server reads it: its settings, or the defaults when the file or its
- * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
- */
-function decodeSettingsFile(
+const readProviderInstanceIcons = Effect.fnUntraced(function* (file: unknown) {
+  if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
+  const invalidInstanceIds: string[] = [];
+  const providerInstances = Object.fromEntries(
+    Object.entries(file.providerInstances).map(([id, instance]) => {
+      if (!Predicate.isObject(instance) || !Object.hasOwn(instance, "iconUrl")) {
+        return [id, instance];
+      }
+      const { iconUrl: rawIconUrl, ...fields } = instance;
+      const iconUrl = normalizeProviderIconUrl(rawIconUrl);
+      if (iconUrl !== null) return [id, { ...fields, iconUrl }];
+      invalidInstanceIds.push(id);
+      return [id, fields];
+    }),
+  );
+  if (invalidInstanceIds.length > 0) {
+    yield* Effect.logWarning("Ignoring invalid provider instance icon URLs", {
+      instanceIds: invalidInstanceIds,
+    });
+  }
+  return { ...file, providerInstances };
+});
+
+const decodeSettingsFile = Effect.fnUntraced(function* (
   raw: string,
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(parsed.value)));
+    : decodePersistedServerSettingsExit(
+        yield* readProviderInstanceIcons(managed.withDefaults(readMcpServerSnippets(parsed.value))),
+      );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -547,7 +569,7 @@ function decodeSettingsFile(
           defaultRuntimeMode: "approval-required",
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
-}
+});
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
   accessToken: "bitbucket-access-token",
@@ -957,7 +979,7 @@ const make = Effect.gen(function* () {
     let parseFailure = Option.none<unknown>();
 
     if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
+      const file = yield* decodeSettingsFile(yield* readRawConfig, managed);
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };

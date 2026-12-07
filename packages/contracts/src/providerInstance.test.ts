@@ -7,6 +7,8 @@ import {
   ProviderInstanceEnvironmentVariable,
 } from "./providerInstance.ts";
 
+import { ServerProvider } from "./server.ts";
+
 const decodeEnvironmentVariable = Schema.decodeUnknownSync(ProviderInstanceEnvironmentVariable);
 
 describe("ProviderInstanceEnvironmentVariable", () => {
@@ -24,6 +26,7 @@ describe("ProviderInstanceEnvironmentVariable", () => {
 
 const decodeInstance = Schema.decodeUnknownSync(ProviderInstanceConfig);
 const encodeInstance = Schema.encodeSync(ProviderInstanceConfig);
+const decodeSnapshotIconUrl = Schema.decodeSync(ServerProvider.fields.iconUrl);
 
 describe("provider instance icons", () => {
   it("round trips an icon independently of the driver config", () => {
@@ -33,14 +36,31 @@ describe("provider instance icons", () => {
       config: { source: "local", commandPath: "custom-agent", args: ["acp"] },
     });
     expect(encodeInstance(instance)).toEqual(instance);
-    expect(normalizeProviderIconUrl("  https://example.com/custom-icon.png  ")).toBe(instance.iconUrl);
+    expect(normalizeProviderIconUrl("  https://example.com/custom-icon.png  ")).toBe(
+      instance.iconUrl,
+    );
+  });
+
+  // Data images must survive the snapshot wire limit as well as settings validation.
+  it.each([
+    "builtin:openrouter",
+    `data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E${" ".repeat(2_048)}%3C/svg%3E`,
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ZkAAAAASUVORK5CYII=",
+  ])("keeps valid icon references in settings and snapshots", (iconUrl) => {
+    expect(normalizeProviderIconUrl(`  ${iconUrl}  `)).toBe(iconUrl);
+    expect(decodeInstance({ driver: "claudeAgent", iconUrl }).iconUrl).toBe(iconUrl);
+    expect(decodeSnapshotIconUrl(iconUrl)).toBe(iconUrl);
   });
 
   it.each([
     "",
     "file:///tmp/icon.png",
     "javascript:alert(1)",
-    "data:image/png;base64,abc",
+    "data:text/html;base64,PGgxPg==",
+    "data:image/png;base64,!",
+    "data:image/png;base64,",
+    "builtin:constructor",
+    `data:image/png;base64,${"A".repeat(65_536)}`,
     "http://example.com/icon.png",
     "https://user:secret@example.com/icon.png",
     `https://example.com/${"x".repeat(2048)}`,

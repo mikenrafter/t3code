@@ -34,9 +34,9 @@ export function ProviderIconUrlInput(props: {
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? errorId : undefined}
           size="sm"
-          type="url"
+          type="text"
           value={value}
-          placeholder="https://example.com/icon.png"
+          placeholder="builtin:openrouter"
           disabled={props.disabled}
           spellCheck={false}
           onChange={(event) => setDraft({ saved: props.value, value: event.target.value })}
@@ -62,7 +62,7 @@ export function ProviderIconUrlInput(props: {
       </div>
       {invalid ? (
         <p id={errorId} role="alert" className="text-xs text-destructive">
-          <T>Enter an HTTPS image URL without credentials.</T>
+          <T>Enter an HTTPS image URL, an image data URL, or a supported built-in icon.</T>
         </p>
       ) : null}
     </div>

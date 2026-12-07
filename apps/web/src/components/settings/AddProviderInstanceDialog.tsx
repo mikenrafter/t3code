@@ -724,7 +724,7 @@ export function AddProviderInstanceDialog({
                 />
                 <SettingsRow
                   title={gt("Icon")}
-                  description={gt("Optional HTTPS image URL for this instance.")}
+                  description={gt("Optional image URL or built-in icon for this instance.")}
                   control={
                     <ProviderIconUrlInput
                       value={iconUrl}
