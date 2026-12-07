@@ -111,6 +111,15 @@ const packageClients = await Promise.all(
     return client;
   }),
 );
+const { builtinProviderBrandIcons } = await import(
+  NodeURL.pathToFileURL(
+    NodePath.join(repositoryRoot, "packages/client-runtime/src/providerClients.ts"),
+  ).href
+);
+const brandClients = Array.from(builtinProviderBrandIcons, ([driverKind, icon]) => ({
+  driverKind,
+  icon,
+}));
 const providerSvg = (viewBox, paths) =>
   `<svg viewBox="${viewBox}" fill="none">${paths
     .map(
@@ -134,7 +143,7 @@ const providerLogos = [
     accent: "#D97757",
     svg: providerSvg("0 0 256 257", [{ d: bundledPath("0 0 256 257"), fill: "#D97757" }]),
   },
-  ...packageClients.map(({ driverKind, icon }) => {
+  ...[...packageClients, ...brandClients].map(({ driverKind, icon }) => {
     const tintsIcon = icon.fill.light !== icon.fill.dark;
     return {
       driverKind,
@@ -179,5 +188,5 @@ const providerSource = `\nexport const PROVIDER_CHIP_ICONS: Readonly<\n  Record<
     )
     .join(
       "\n",
-    )}\n  antigravity: {\n    source: require("../../assets/antigravity.png"),\n    tintsIcon: false,\n    accent: "#5b87bf",\n  },\n};\n`;
+    )}\n  openai: {\n    source: require("../../assets/context-chip-icons/provider-codex.png"),\n    tintsIcon: true,\n  },\n  antigravity: {\n    source: require("../../assets/antigravity.png"),\n    tintsIcon: false,\n    accent: "#5b87bf",\n  },\n};\n`;
 NodeFS.writeFileSync(generatedModulePath, generatedSource + providerSource);

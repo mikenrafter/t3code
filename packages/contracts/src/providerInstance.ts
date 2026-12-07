@@ -82,9 +82,30 @@ export const ProviderInstanceIconUrl = TrimmedNonEmptyString.check(
   Schema.isMaxLength(MAX_DATA_ICON_URL_LENGTH),
 );
 
-/** Resolve an operator-configured URL for use as an image source. */
+const BuiltinProviderIconKey = Schema.Literals([
+  "codex",
+  "claudeAgent",
+  "antigravity",
+  "openai",
+  "anthropic",
+  "openrouter",
+  "ollama",
+]);
+export type BuiltinProviderIconKey = typeof BuiltinProviderIconKey.Type;
+export const isBuiltinProviderIconKey = Schema.is(BuiltinProviderIconKey);
+
+export function resolveBuiltinProviderIconKey(
+  url: string | null | undefined,
+): BuiltinProviderIconKey | null {
+  if (!url?.startsWith("builtin:")) return null;
+  const key = url.slice("builtin:".length);
+  return isBuiltinProviderIconKey(key) ? key : null;
+}
+
+/** Resolve an operator-configured icon reference for display. */
 export function resolveProviderInstanceIconUrl(url: string | null | undefined): string | null {
   if (!url || url.length > MAX_DATA_ICON_URL_LENGTH) return null;
+  if (resolveBuiltinProviderIconKey(url) !== null) return url;
   if (/^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,./is.test(url)) return url;
   if (url.length > MAX_HTTPS_ICON_URL_LENGTH || !/^https:\/\//i.test(url)) return null;
   try {

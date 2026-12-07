@@ -10,7 +10,7 @@ import {
 const decodeEnvironmentVariable = Schema.decodeUnknownSync(ProviderInstanceEnvironmentVariable);
 
 describe("ProviderInstanceConfig", () => {
-  it.each(["https://example.com/icon.png", "data:image/png;base64,AA=="])(
+  it.each(["https://example.com/icon.png", "data:image/png;base64,AA==", "builtin:openrouter"])(
     "preserves a configured icon %s when decoding settings",
     (iconUrl) => {
       const decode = Schema.decodeUnknownSync(ProviderInstanceConfig);
@@ -18,11 +18,14 @@ describe("ProviderInstanceConfig", () => {
     },
   );
 
-  it("resolves only bounded HTTPS URLs and image data URIs", () => {
+  it("resolves only bounded image URLs and known built-in icons", () => {
     expect(
       [
         "https://example.com/icon.png",
         "data:image/png;base64,AA==",
+        "builtin:claudeAgent",
+        "builtin:constructor",
+        "builtin:",
         "http://example.com/icon.png",
         "data:text/html,content",
         "https://",
@@ -32,6 +35,9 @@ describe("ProviderInstanceConfig", () => {
     ).toEqual([
       "https://example.com/icon.png",
       "data:image/png;base64,AA==",
+      "builtin:claudeAgent",
+      null,
+      null,
       null,
       null,
       null,

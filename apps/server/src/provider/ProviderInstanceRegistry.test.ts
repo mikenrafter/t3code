@@ -364,6 +364,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       config: { iconUrl: "https://example.com/icon.png" },
       snapshot: { instanceIconUrl: "https://example.com/icon.png" },
     },
+    {
+      config: { iconUrl: "builtin:openrouter" },
+      snapshot: { instanceIconUrl: "builtin:openrouter" },
+    },
   ])("keeps the live instance when only %o changes", (presentation) =>
     Effect.gen(function* () {
       let closed = 0;

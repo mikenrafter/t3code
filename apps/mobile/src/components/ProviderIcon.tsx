@@ -8,13 +8,17 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { type ReactNode, useId, useState } from "react";
 import {
+  resolveBuiltinProviderIconKey,
   resolveOfficialAcpRegistryIconUrl,
   resolveProviderInstanceIconUrl,
 } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
-import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import {
+  builtinProviderBrandIcons,
+  getProviderClient,
+} from "@t3tools/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
@@ -74,6 +78,9 @@ function ProviderIconImage(props: {
 }
 
 export function ProviderIcon(props: ProviderIconProps) {
+  const builtinKey = resolveBuiltinProviderIconKey(props.instanceIconUrl);
+  if (builtinKey !== null) return <ProviderDriverIcon provider={builtinKey} size={props.size} />;
+
   const iconUrl = resolveProviderInstanceIconUrl(props.instanceIconUrl);
   const fallback = <ProviderDriverIcon {...props} />;
   return iconUrl ? (
@@ -121,7 +128,7 @@ function ProviderDriverIcon(props: ProviderIconProps) {
   }
 
   const packageIcon =
-    props.provider === "openrouter" ? openRouterIcon : getProviderClient(props.provider)?.icon;
+    builtinProviderBrandIcons.get(props.provider ?? "") ?? getProviderClient(props.provider)?.icon;
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;

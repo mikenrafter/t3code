@@ -4,7 +4,10 @@ import { modelChipIcon } from "./contextChipIconSource";
 
 vi.mock("./contextChipIcons.generated", () => ({
   CONTEXT_CHIP_ICON_SOURCES: { bot: "bot.png" },
-  PROVIDER_CHIP_ICONS: { codex: { source: "codex.png", tintsIcon: true } },
+  PROVIDER_CHIP_ICONS: {
+    codex: { source: "codex.png", tintsIcon: true },
+    openrouter: { source: "openrouter.png", tintsIcon: true },
+  },
 }));
 vi.mock("./markdownFileIcons", () => ({
   markdownFileIconSource: vi.fn(),
@@ -32,6 +35,16 @@ describe("modelChipIcon", () => {
       source: { uri: "https://example.com/instance.png" },
       tintsIcon: false,
     });
+  });
+
+  it("selects the bundled chip image for the requested brand", () => {
+    expect(
+      modelChipIcon({
+        driver: "claudeAgent",
+        iconUrl: "https://example.com/driver.png",
+        instanceIconUrl: "builtin:openrouter",
+      }),
+    ).toEqual({ source: "openrouter.png", tintsIcon: true });
   });
 
   it("never hands a native chip an SVG it cannot decode", () => {
