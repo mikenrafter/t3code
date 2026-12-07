@@ -3108,7 +3108,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               iconUrl: "builtin:constructor",
             },
             wrongType: { driver: "codex", iconUrl: { url: "https://example.com/icon.png" } },
-            wrongScheme: { driver: "codex", iconUrl: "file:///home/mini/icon.png" },
+            wrongScheme: { driver: "codex", iconUrl: "file:///home/user/icon.png" },
             openrouter: { driver: "claudeAgent", iconUrl: "builtin:openrouter" },
           },
         }),
