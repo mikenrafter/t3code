@@ -4,6 +4,7 @@ import { expect, it } from "vite-plus/test";
 
 import type { MobileInboxQuestion, QuestionUrgency } from "../home/questionInbox";
 import {
+  getAppBackBadge,
   getPendingQuestionPresentation,
   getQuestionBackBadge,
   markThreadQuestionsSeen,
@@ -167,4 +168,24 @@ it("chooses urgency before age and hides the phone banner during a composer gest
     { kind: "none" },
     { kind: "none" },
   ]);
+});
+
+it("counts the opening thread's requests on a full-screen app, and an approval once", () => {
+  // # catches: leaving out the thread that opened the app, counting seen requests, or counting an approval beside its listed question
+  // # reaches: an app opened from the current thread while requests wait there and elsewhere
+  const read = (originAwaiting: boolean, openQuestions: readonly MobileInboxQuestion[]) =>
+    getAppBackBadge({
+      origin: current,
+      originAwaiting,
+      openQuestions,
+      seen: { "host-a": ["seen"] },
+    });
+
+  expect(read(false, [])).toBeNull();
+  expect(read(true, [])).toEqual({ count: 1, label: "1" });
+  expect(read(true, [question(current, "asking-here"), question(other, "background")])).toEqual({
+    count: 2,
+    label: "2",
+  });
+  expect(read(false, [question(other, "seen")])).toBeNull();
 });

@@ -4320,6 +4320,7 @@
   "81ceeceeb521bba6": "Passer en {mode}",
   "6ebd73c7bfb58bb7": "App",
   "7e072f3b5535dc99": "Quitter le plein écran",
+  "eece6b6fa40bb31f": "{count, plural, one {Quitter le plein écran, {count} demande en attente} other {Quitter le plein écran, {count} demandes en attente}}",
   "d3a4862f72c90c1e": "Cette app ne peut pas être affichée.",
   "ced684880c2e1961": "Autoriser {server} à exécuter {tool} ?",
   "908efcecc448d693": "Autoriser",

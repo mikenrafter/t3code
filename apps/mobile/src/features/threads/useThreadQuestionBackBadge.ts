@@ -11,6 +11,7 @@ import { visibleQuestionInboxThreadsAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { inboxQuestionsForThread, type MobileInboxQuestion } from "../home/questionInbox";
 import {
+  getAppBackBadge,
   getQuestionBackBadge,
   markThreadQuestionsSeen,
   pruneSeenQuestionRequests,
@@ -116,6 +117,16 @@ export function useTrackThreadQuestions(
       );
     }
   }, [hydrated, liveShells, thread.environmentId, thread.threadId, cachedQuestions]);
+}
+
+export function useAppBackBadge(origin: ThreadRef, originAwaiting: boolean, phone: boolean) {
+  const preferences = useAtomValue(phone ? mobilePreferencesAtom : disabledAtom);
+  const openQuestions = useAtomValue(phone ? inboxQuestionsAtom : disabledAtom);
+  if (preferences === null || !AsyncResult.isSuccess(preferences) || openQuestions === null) {
+    return null;
+  }
+  const seen = preferences.value.seenQuestionRequests ?? emptySeen;
+  return getAppBackBadge({ origin, originAwaiting, openQuestions, seen });
 }
 
 export function useThreadQuestionBackBadge(thread: ThreadRef | undefined, phone: boolean) {

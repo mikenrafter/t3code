@@ -4319,6 +4319,7 @@
   "81ceeceeb521bba6": "{mode}(으)로 전환",
   "6ebd73c7bfb58bb7": "앱",
   "7e072f3b5535dc99": "전체 화면 종료",
+  "eece6b6fa40bb31f": "{count, plural, other {전체 화면 종료, 대기 중인 요청 {count}개}}",
   "d3a4862f72c90c1e": "이 앱을 표시할 수 없습니다.",
   "ced684880c2e1961": "{server}이(가) {tool}을(를) 실행하도록 허용할까요?",
   "908efcecc448d693": "허용",

@@ -224,11 +224,17 @@ export function AppBar(props: AppBarProps) {
       />
       {props.onClose ? (
         <Toolbar placement="left">
-          <Toolbar.Button
-            icon="xmark"
-            accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
-            onPress={props.onClose}
-          />
+          {backBadge ? (
+            <Toolbar.Custom>
+              <AppBarBackBadge badge={backBadge} icon="xmark" onPress={props.onClose} />
+            </Toolbar.Custom>
+          ) : (
+            <Toolbar.Button
+              icon="xmark"
+              accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
+              onPress={props.onClose}
+            />
+          )}
         </Toolbar>
       ) : badgedBack || rootBack || splitBack || sidebarToggle || compose ? (
         <Toolbar placement="left">

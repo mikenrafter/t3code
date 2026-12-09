@@ -4327,6 +4327,7 @@
   "81ceeceeb521bba6": "Switch to {mode}",
   "6ebd73c7bfb58bb7": "App",
   "7e072f3b5535dc99": "Exit full screen",
+  "eece6b6fa40bb31f": "{count, plural, one {Exit full screen, {count} request waiting} other {Exit full screen, {count} requests waiting}}",
   "d3a4862f72c90c1e": "This app cannot be shown.",
   "ced684880c2e1961": "Allow {server} to run {tool}?",
   "908efcecc448d693": "Allow",
