@@ -8970,13 +8970,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ],
                 threadId,
               });
-              if (unsentNotes.length > 0) {
+              if (turnInput.appContext !== undefined) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);
                   next.set(threadId, {
-                    ...current.get(threadId),
+                    // A long turn may visit many apps; compaction restores only the current bounded set.
                     ...Object.fromEntries(
-                      unsentNotes.map((entry) => [
+                      Object.entries(current.get(threadId) ?? {}).filter(
+                        ([key]) => !key.startsWith("mcp_app_"),
+                      ),
+                    ),
+                    ...Object.fromEntries(
+                      (turnInput.appContext ?? []).map((entry) => [
                         entry.key,
                         { kind: "untrusted" as const, value: entry.text },
                       ]),
