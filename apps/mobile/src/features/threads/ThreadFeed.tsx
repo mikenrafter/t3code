@@ -2747,6 +2747,7 @@ function renderFeedEntry(
                     >
                       <CollapsibleUserMessageBody
                         collapsible={foldRowId === null}
+                        foldKey={`message:${message.id}`}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
                           props.onToggleUserMessage(`message:${message.id}`, entry.id)
