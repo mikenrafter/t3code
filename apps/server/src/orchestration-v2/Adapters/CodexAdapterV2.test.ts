@@ -5051,6 +5051,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "context-thread";
       const nativeTurnId = "context-turn";
+      // why: steers must replace the bounded app cache, or old cards accumulate at compaction.
+      const oldApp = { key: "mcp_app_old", text: "Old card" };
+      const newApp = { key: "mcp_app_new", text: "Current card" };
       // An explicit Standard must reach Codex, or Codex falls back to Daybreak.
       const modelSelection = {
         ...CODEX_TEST_MODEL_SELECTION,
@@ -5062,6 +5065,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
         hasT3Mcp: true,
+        appContext: [oldApp],
         cyberAccess: { defaultProgram: "daybreakBlue" },
       });
       assert.include(
@@ -5079,6 +5083,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             frame: { id: 3, method: "turn/start", params },
           },
           ...entries.slice(6),
+          {
+            type: "expect_outbound",
+            label: "replace app selection",
+            frame: {
+              id: 4,
+              method: "turn/steer",
+              params: {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                input: [
+                  {
+                    type: "text",
+                    text: "<external_mcp_app_new>Current card</external_mcp_app_new>",
+                  },
+                  { type: "text", text: "Continue" },
+                ],
+              },
+            },
+          },
+          { type: "emit_inbound", frame: { id: 4, result: { turnId: nativeTurnId } } },
           {
             type: "emit_inbound",
             label: "compacted",
@@ -5106,32 +5130,47 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             type: "expect_outbound",
             label: "restore context",
             frame: {
-              id: 4,
+              id: 5,
               method: "thread/inject_items",
               params: {
                 threadId: nativeThreadId,
-                items: Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
+                items: [
+                  ...Object.entries(params.additionalContext ?? {}).filter(
+                    ([key]) => key !== oldApp.key,
+                  ),
+                  [newApp.key, { kind: "untrusted", value: newApp.text }] as const,
+                ].map(([key, entry]) => ({
                   type: "message",
-                  role: "developer",
-                  content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
+                  role: entry.kind === "untrusted" ? "user" : "developer",
+                  content: [
+                    {
+                      type: "input_text",
+                      text:
+                        entry.kind === "untrusted"
+                          ? `<external_${key}>${entry.value}</external_${key}>`
+                          : `<${key}>${entry.value}</${key}>`,
+                    },
+                  ],
                 })),
               },
             },
           },
-          { type: "emit_inbound", label: "restored", frame: { id: 4, result: {} } },
+          { type: "emit_inbound", label: "restored", frame: { id: 5, result: {} } },
         ],
       });
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
+      let restoredContext: unknown;
       const restoreRequested = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
         undefined,
-        (method) =>
+        (method, requestParams) =>
           method === "thread/inject_items"
-            ? Effect.sync(() => wireOrder.push(method)).pipe(
-                Effect.andThen(Deferred.succeed(restoreRequested, undefined)),
-              )
+            ? Effect.sync(() => {
+                wireOrder.push(method);
+                restoredContext = requestParams;
+              }).pipe(Effect.andThen(Deferred.succeed(restoreRequested, undefined)))
             : Effect.void,
         undefined,
         undefined,
@@ -5172,7 +5211,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         authorizationHeader: "Bearer test",
         browserToolsAvailable: true,
       });
-      yield* harness.runtime.startTurn({
+      const turnInput = {
         ...makeCodexTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
@@ -5181,9 +5220,25 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           text: "work",
         }),
         modelSelection,
+        appContext: [oldApp],
+      };
+      yield* harness.runtime.startTurn(turnInput);
+      yield* harness.until(() =>
+        harness.events.some((event) => event.type === "provider_turn.updated"),
+      );
+      const updated = harness.events.find((event) => event.type === "provider_turn.updated");
+      assert.equal(updated?.type, "provider_turn.updated");
+      if (updated?.type !== "provider_turn.updated") throw new Error("Missing active turn");
+      yield* harness.runtime.steerTurn({
+        ...turnInput,
+        providerTurnId: updated.providerTurn.id,
+        appContext: [newApp],
+        message: { ...turnInput.message, text: "Continue" },
       });
       yield* harness.firstTerminal;
       yield* Deferred.await(restoreRequested);
+      assert.include(JSON.stringify(restoredContext), "external_mcp_app_new");
+      assert.notInclude(JSON.stringify(restoredContext), "external_mcp_app_old");
       assert.equal(harness.terminalEvents()[0]?.status, "completed");
       assert.deepEqual(
         wireOrder,

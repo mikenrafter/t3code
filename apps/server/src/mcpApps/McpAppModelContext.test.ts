@@ -112,3 +112,81 @@ layer("McpAppModelContext", (it) => {
     }),
   );
 });
+
+// why: compaction resets adapter delivery receipts; the shared provider boundary must bound replay.
+it.effect(
+  "bounds 100 historical mock-ups to newest versions before any provider receives them",
+  () =>
+    Effect.gen(function* () {
+      const entries = Array.from({ length: 100 }, (_, index) => ({
+        itemId: `item-${index}`,
+        server: "mockup-host",
+        tool: "open_mockup",
+        updatedAt: `2026-01-01T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000Z`,
+        text:
+          `[mock-up feedback · Screen ${index % 10} v${Math.floor(index / 10)}]\n` +
+          JSON.stringify({
+            path: `/repo/project.research/screen-${index % 10}-v${Math.floor(index / 10)}.html`,
+            title: `Screen ${index % 10}`,
+            version: `v${Math.floor(index / 10)}`,
+            notes: [{ text: "Already delivered", sent: true }],
+            items: { "fit-state": { named: true, value: "x".repeat(8000) } },
+          }),
+      }));
+      entries[98]!.text = entries[98]!.text.replaceAll("screen-8-v9", "screen-9-v8");
+      const context = yield* McpAppModelContext.forProvider(
+        {
+          set: () => Effect.void,
+          forThread: () => Effect.succeed(entries),
+        },
+        threadId,
+      );
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(context)), 8192);
+      assert.deepEqual(
+        context.map((entry) => entry.key),
+        [99, 97, 96, 95, 94].map((index) => `mcp_app_item-${index}`),
+      );
+      assert.include(context[0]!.text, "screen-9-v9.html");
+      assert.notInclude(context[0]!.text, "Already delivered");
+      assert.notInclude(context[0]!.text, "xxxxxxxx");
+    }),
+);
+
+// why: non-mock-up apps share the replay cap, including JSON-escaped multibyte text.
+it.effect("caps arbitrary app text without losing the newest pending mock-up note", () =>
+  Effect.gen(function* () {
+    const entries = Array.from({ length: 100 }, (_, index) => ({
+      itemId: `app-${index}`,
+      server: "apps",
+      tool: `tool-${index}`,
+      updatedAt: `2026-01-01T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000Z`,
+      text: "🧪\n".repeat(5000),
+    }));
+    entries.push({
+      itemId: "pending",
+      server: "mockup-host",
+      tool: "open_mockup",
+      updatedAt: "2027-01-01T00:00:00.000Z",
+      text: JSON.stringify({
+        path: "/repo/demo.research/current.html",
+        notes: [
+          { text: "Unsent correction", sent: false },
+          { text: "Delivered correction", sent: true },
+        ],
+        items: { tuning: "x".repeat(8000) },
+      }),
+    });
+    const context = yield* McpAppModelContext.forProvider(
+      {
+        set: () => Effect.void,
+        forThread: () => Effect.succeed(entries),
+      },
+      threadId,
+    );
+    assert.isAtMost(Buffer.byteLength(JSON.stringify(context)), 8192);
+    assert.equal(context.length, 5);
+    assert.include(context[0]!.text, "Unsent correction");
+    assert.notInclude(context[0]!.text, "Delivered correction");
+    assert.include(context[1]!.text, "Context truncated");
+  }),
+);

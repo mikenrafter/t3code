@@ -40,6 +40,69 @@ export class McpAppModelContext extends Context.Service<
   }
 >()("t3/mcpApps/McpAppModelContext") {}
 
+// Bound the shared turn/steer boundary, including replays after provider compaction.
+export const MCP_APP_REPLAY_MAX_BYTES = 8 * 1024;
+const RECENT_APPS = 5;
+
+function recentContext(entries: ReadonlyArray<McpAppModelContextEntry>) {
+  const seen = new Set<string>();
+  const selected: McpAppModelContextEntry[] = [];
+  let bytes = 2;
+  for (const entry of [...entries]
+    .reverse()
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+    let text = entry.text;
+    let identity = `${entry.server}:${entry.tool}`;
+    if (entry.tool === "open_mockup") {
+      // Older kits repeated full JSON in text and structuredContent. Keep their pointers too.
+      let legacy:
+        | { path?: string; title?: string; version?: string; notes?: Array<{ sent?: boolean }> }
+        | undefined;
+      for (const line of text.split("\n")) {
+        try {
+          const parsed = JSON.parse(line);
+          if (typeof parsed?.path === "string") {
+            legacy = parsed;
+            break;
+          }
+        } catch {
+          /* A heading or a new kit's plain pointer. */
+        }
+      }
+      const path = legacy?.path ?? text.match(/(?:^|\s)(\/[^\n]*?\.html)(?:\s|$)/)?.[1];
+      if (path) {
+        identity = `${entry.server}:${path.replace(/([._-])v\d+(?=([._-]|\.html))/gi, "$1")}`;
+        if (legacy) {
+          text = `[mock-up feedback · ${legacy.title ?? ""} ${legacy.version ?? ""}] ${path} · ${Array.isArray(legacy.notes) ? legacy.notes.length : 0} notes`;
+          // Pending notes still need attention; delivered tuning blobs stay in the app's durable state.
+          const pending = Array.isArray(legacy.notes)
+            ? legacy.notes.filter((note) => note && !note.sent)
+            : [];
+          if (pending.length) text += "\n" + JSON.stringify({ notes: pending });
+        }
+      }
+    }
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    // Leave room for provider XML/JSON wrappers and keep even one huge app from filling the budget.
+    if (Buffer.byteLength(text) > 1200) {
+      while (Buffer.byteLength(text) > 1140) text = text.slice(0, Math.max(0, text.length - 100));
+      text += "\n[Context truncated; open the app for details.]";
+    }
+    const bounded = { ...entry, text };
+    const key = `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`;
+    const cost =
+      Buffer.byteLength(JSON.stringify({ key, text, updatedAt: entry.updatedAt })) +
+      2 * Buffer.byteLength(key) +
+      128;
+    if (bytes + cost > MCP_APP_REPLAY_MAX_BYTES) continue;
+    selected.push(bounded);
+    bytes += cost;
+    if (selected.length === RECENT_APPS) break;
+  }
+  return selected;
+}
+
 /** The thread's notes as a provider turn or steer sends them; a failed read sends none. */
 export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function* (
   modelContext: McpAppModelContext["Service"],
@@ -54,7 +117,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
         ),
       ),
     );
-  return entries.map((entry) => ({
+  return recentContext(entries).map((entry) => ({
     // The item id alone is unique and needs no escaping; server and
     // tool names are free text that would break the tag Codex wraps
     // the context in.
