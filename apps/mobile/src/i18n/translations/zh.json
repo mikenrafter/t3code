@@ -4323,6 +4323,7 @@
   "81ceeceeb521bba6": "切换到 {mode}",
   "6ebd73c7bfb58bb7": "应用",
   "7e072f3b5535dc99": "退出全屏",
+  "eece6b6fa40bb31f": "{count, plural, other {退出全屏，{count} 个请求等待中}}",
   "d3a4862f72c90c1e": "无法显示此应用。",
   "ced684880c2e1961": "允许 {server} 运行 {tool} 吗？",
   "908efcecc448d693": "允许",

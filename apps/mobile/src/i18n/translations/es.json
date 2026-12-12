@@ -4320,6 +4320,7 @@
   "81ceeceeb521bba6": "Cambiar a {mode}",
   "6ebd73c7bfb58bb7": "App",
   "7e072f3b5535dc99": "Salir de pantalla completa",
+  "eece6b6fa40bb31f": "{count, plural, one {Salir de pantalla completa, {count} solicitud pendiente} other {Salir de pantalla completa, {count} solicitudes pendientes}}",
   "d3a4862f72c90c1e": "No se puede mostrar esta app.",
   "ced684880c2e1961": "¿Permitir que {server} ejecute {tool}?",
   "908efcecc448d693": "Permitir",

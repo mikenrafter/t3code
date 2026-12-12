@@ -4327,6 +4327,7 @@
   "81ceeceeb521bba6": "Przełącz na {mode}",
   "6ebd73c7bfb58bb7": "Aplikacja",
   "7e072f3b5535dc99": "Opuść pełny ekran",
+  "eece6b6fa40bb31f": "{count, plural, one {Zamknij pełny ekran, {count} prośba czeka} few {Zamknij pełny ekran, {count} prośby czekają} many {Zamknij pełny ekran, {count} próśb czeka} other {Zamknij pełny ekran, {count} prośby czeka}}",
   "d3a4862f72c90c1e": "Tej aplikacji nie można wyświetlić.",
   "ced684880c2e1961": "Zezwolić {server} na uruchomienie {tool}?",
   "908efcecc448d693": "Zezwól",

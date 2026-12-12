@@ -11,7 +11,6 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { CommandId, MessageId } from "@t3tools/contracts";
 import {
@@ -39,7 +38,6 @@ import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useAssetUrlState } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useThreadShell } from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -199,13 +197,7 @@ export function ThreadMcpApp(props: {
     reportFailure: false,
   });
   // Read current context per message without rebuilding the host and losing its session.
-  const conversation = useThreadShell(
-    scopeThreadRef(props.environmentId, props.conversationThreadId),
-  );
-  const awaitingUser =
-    conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
   const live = {
-    awaitingUser,
     theme,
     props,
     asset,
@@ -399,9 +391,7 @@ export function ThreadMcpApp(props: {
         // receive dispatches synchronously; read activation before awaiting teardown.
         if (
           mode === "fullscreen" &&
-          (!userActive.current ||
-            latest.current.awaitingUser ||
-            !latest.current.navigation.isFocused())
+          (!userActive.current || !latest.current.navigation.isFocused())
         ) {
           return current.displayMode ?? "inline";
         }
@@ -409,9 +399,9 @@ export function ThreadMcpApp(props: {
           await documentHost.teardown();
           // A crash restart or reload during the wait already replaced this document.
           if (currentHost.current !== documentHost) return "inline";
-          // Approval arrival or navigation during the wait requires reloading inline.
+          // Navigation during the wait requires reloading inline.
           const navigation = latest.current.navigation;
-          if (latest.current.awaitingUser || !navigation.isFocused()) {
+          if (!navigation.isFocused()) {
             reloadInline();
             return "inline";
           }

@@ -1,10 +1,10 @@
-import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -14,7 +14,10 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { ThreadMcpApp } from "./McpAppWebView";
+import { useAppBackBadge } from "./useThreadQuestionBackBadge";
 
 type McpAppFullscreenScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -99,7 +102,6 @@ function McpAppFullscreen({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   // Wait for focus before goBack; an exit under another screen must not pop that screen.
-  const focused = useIsFocused();
   const exitPending = useRef(false);
   const onClose = () => {
     if (navigation.isFocused()) {
@@ -135,14 +137,14 @@ function McpAppFullscreen({
   const [app, setApp] = useState(derived);
   if (derived?.attachmentId !== app?.attachmentId) setApp(derived);
   const conversation = useThreadShell(scopeThreadRef(environmentId, conversationThreadId));
-  // Async questions wait in the inbox, so they leave the app open; approvals and blocking questions close it.
-  const awaitingUser =
-    conversation?.hasPendingApprovals === true || conversation?.hasBlockingUserInput === true;
-  // A request for the user is server state with no local handler to react in.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused screen through the navigator when the server asks the user for a blocking answer or approval
-  useEffect(() => {
-    if (awaitingUser && focused && !exitPending.current) navigation.goBack();
-  }, [awaitingUser, focused, navigation]);
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const deviceType = useDeviceType();
+  // Nothing closes the app on its own; requests from any thread, its own included, show on close.
+  const badge = useAppBackBadge(
+    { environmentId, threadId: conversationThreadId },
+    conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true,
+    layout.variant === "compact" && deviceType === "phone",
+  );
 
   return (
     <View className="flex-1 bg-screen">
@@ -150,6 +152,17 @@ function McpAppFullscreen({
         title={app?.server ?? gt("App")}
         onClose={onClose}
         closeAccessibilityLabel={gt("Exit full screen")}
+        backBadge={
+          badge
+            ? {
+                label: badge.label,
+                accessibilityLabel: gt(
+                  "{count, plural, one {Exit full screen, {count} request waiting} other {Exit full screen, {count} requests waiting}}",
+                  { count: badge.count },
+                ),
+              }
+            : undefined
+        }
       />
       <View
         className="flex-1"

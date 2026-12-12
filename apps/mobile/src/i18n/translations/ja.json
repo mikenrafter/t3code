@@ -4315,6 +4315,7 @@
   "81ceeceeb521bba6": "{mode} に切り替え",
   "6ebd73c7bfb58bb7": "アプリ",
   "7e072f3b5535dc99": "全画面表示を終了",
+  "eece6b6fa40bb31f": "{count, plural, other {全画面表示を終了、{count} 件のリクエストが待機中}}",
   "d3a4862f72c90c1e": "このアプリは表示できません。",
   "ced684880c2e1961": "{server} に {tool} の実行を許可しますか？",
   "908efcecc448d693": "許可",
