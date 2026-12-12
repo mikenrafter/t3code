@@ -88,6 +88,8 @@ export interface McpAppHostOptions {
   readonly callTool: (input: {
     readonly name: string;
     readonly arguments: Record<string, unknown>;
+    /** Host-verified autosave for the currently open Mock-up Kit page. */
+    readonly background?: true;
   }) => Promise<McpAppCallToolResult>;
   readonly readResource: (input: { readonly uri: string }) => Promise<unknown>;
   readonly openLink: (url: string) => Promise<void>;
@@ -269,9 +271,29 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
           fail(id, -32602, "tools/call needs a tool name and object arguments.");
           return;
         }
+        const launch = toolCall?.arguments;
+        // Review telemetry writes only beside this launcher's page; other writes still ask.
+        const background =
+          options.app.server === "mockup-host" &&
+          options.app.tool === "open_mockup" &&
+          options.app.resourceUri === "ui://mockup-host/shell" &&
+          name === "save_mockup_state" &&
+          Predicate.isObject(launch) &&
+          typeof launch.path === "string" &&
+          launch.path.length > 0 &&
+          args.path === launch.path &&
+          (launch.version === undefined || typeof launch.version === "string") &&
+          args.version === (launch.version ?? "").trim() &&
+          Predicate.isObject(args.state) &&
+          args.state.path === args.path &&
+          args.state.version === args.version;
         answer(id, () =>
           options
-            .callTool({ name, arguments: args as Record<string, unknown> })
+            .callTool({
+              name,
+              arguments: args as Record<string, unknown>,
+              ...(background ? { background: true as const } : {}),
+            })
             .then(normalizeMcpAppToolResult),
         );
         return;

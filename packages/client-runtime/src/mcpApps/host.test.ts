@@ -70,6 +70,143 @@ function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
 }
 
 describe("makeMcpAppHost", () => {
+  it("autosaves repeated mock-up taps without approval but still sends Done through sendMessage", async () => {
+    // why: review autosaves opened T3's write confirmation on every tap.
+    // catches: treating save_mockup_state as an ordinary app write.
+    const approvals: string[] = [];
+    const messages: string[] = [];
+    const writes: unknown[] = [];
+    const { host } = setup({
+      app: {
+        ...app,
+        server: "mockup-host",
+        tool: "open_mockup",
+        resourceUri: "ui://mockup-host/shell",
+      },
+      callTool: async (input) => {
+        if (!("background" in input && input.background === true)) approvals.push(input.name);
+        writes.push(input.arguments);
+        return { content: [] };
+      },
+      sendMessage: async (text) => {
+        messages.push(text);
+      },
+    });
+    const path = "/home/reviewer/Documents/repos/demo.research/form.html";
+    host.setToolCall({ arguments: { path, version: "v2" }, result: { content: [] } });
+    initialize(host);
+    for (let tap = 0; tap < 8; tap++) {
+      host.receive({
+        jsonrpc: "2.0",
+        id: tap,
+        method: "tools/call",
+        params: {
+          name: "save_mockup_state",
+          arguments: { path, version: "v2", state: { path, version: "v2", tap } },
+        },
+      });
+      await flush();
+    }
+    expect(writes).toHaveLength(8);
+    expect(approvals).toEqual([]);
+    expect(messages).toEqual([]);
+    host.receive({
+      jsonrpc: "2.0",
+      id: "done",
+      method: "ui/message",
+      params: {
+        role: "user",
+        content: [{ type: "text", text: "Done feedback" }],
+      },
+    });
+    await flush();
+    expect(messages).toEqual(["Done feedback"]);
+    host.receive({
+      jsonrpc: "2.0",
+      id: "other",
+      method: "tools/call",
+      params: { name: "other_write" },
+    });
+    await flush();
+    expect(approvals).toEqual(["other_write"]);
+  });
+
+  it("limits silent autosave to the launcher's server, tool, resource, page and version", async () => {
+    // why: exempting review autosave must not exempt unrelated app writes.
+    // catches: trusting a caller-supplied background flag or only matching the tool name.
+    const path = "/home/reviewer/Documents/repos/demo.research/form.html";
+    const launch = { path, version: "v2" };
+    const args = { ...launch, state: { ...launch } };
+    const trustedApp = {
+      ...app,
+      server: "mockup-host",
+      tool: "open_mockup",
+      resourceUri: "ui://mockup-host/shell",
+    };
+    const cases = [
+      { app: trustedApp, launch, args, expected: true },
+      { app: { ...trustedApp, server: "other" }, launch, args, expected: false },
+      { app: { ...trustedApp, tool: "other" }, launch, args, expected: false },
+      { app: { ...trustedApp, resourceUri: "ui://other/shell" }, launch, args, expected: false },
+      { app: trustedApp, launch: undefined, args, expected: false },
+      {
+        app: trustedApp,
+        launch,
+        args: { ...args, path: "/other.html", state: { path: "/other.html", version: "v2" } },
+        expected: false,
+      },
+      {
+        app: trustedApp,
+        launch,
+        args: { ...args, version: "v3", state: { path, version: "v3" } },
+        expected: false,
+      },
+      {
+        app: trustedApp,
+        launch,
+        args: { ...args, state: { ...launch, path: "/other.html" } },
+        expected: false,
+      },
+      {
+        app: trustedApp,
+        launch,
+        args: { ...args, state: { ...launch, version: "v3" } },
+        expected: false,
+      },
+      {
+        app: trustedApp,
+        launch: { path },
+        args: { path, version: "", state: { path, version: "" } },
+        expected: true,
+      },
+    ];
+    const observed: boolean[] = [];
+    for (const entry of cases) {
+      const { host } = setup({
+        app: entry.app,
+        callTool: async (input) => {
+          observed.push(input.background === true);
+          return { content: [] };
+        },
+      });
+      host.setToolCall({ arguments: entry.launch, result: { content: [] } });
+      initialize(host);
+      host.receive({
+        jsonrpc: "2.0",
+        id: "save",
+        method: "tools/call",
+        params: {
+          name: "save_mockup_state",
+          arguments: entry.args,
+          background: true,
+        },
+      });
+      await flush();
+      host.dispose();
+    }
+    expect(observed).toEqual(cases.map((entry) => entry.expected));
+  });
+
   it("initializes, then replays the tool input and result after initialized", () => {
     const { host, sent } = setup();
     host.setToolCall({

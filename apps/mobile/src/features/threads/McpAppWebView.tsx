@@ -309,7 +309,7 @@ export function ThreadMcpApp(props: {
           `window.__t3McpAppReceive&&window.__t3McpAppReceive(${JSON.stringify(message)});true;`,
         ),
       hostContext,
-      callTool: async ({ name, arguments: args }) => {
+      callTool: async ({ name, arguments: args, background }) => {
         const { environmentId, input } = scope();
         const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
         if (info._tag !== "Success") throw commandFailure(info);
@@ -317,6 +317,7 @@ export function ThreadMcpApp(props: {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         if (
           !info.value.readOnly &&
+          !background &&
           !(await confirm(
             m(
               msg("Allow {server} to run {tool}?", {

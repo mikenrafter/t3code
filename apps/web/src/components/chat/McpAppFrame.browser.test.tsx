@@ -49,10 +49,18 @@ ${sizeChanged(777)}`;
 const REQUESTING_URL = `data:text/html,${encodeURIComponent(`<script>${HOST_REQUESTS}</script><iframe srcdoc="x"></iframe>`)}`;
 
 const asset = vi.hoisted(() => ({ html: "" }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  readOnly: true,
+  item: undefined as { type: string; input: unknown } | undefined,
+  confirmations: [] as string[],
+}));
 const setup = (html: string) => {
   asset.html = html;
   commands.labels = [];
+  commands.readOnly = true;
+  commands.item = undefined;
+  commands.confirmations = [];
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -60,9 +68,22 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
+      value: { callable: true, readOnly: commands.readOnly, content: [], contents: [] },
     };
   }) as never,
+}));
+
+vi.mock(import("~/state/queries"), async (original) => ({
+  ...(await original()),
+  useTurnItemDetail: () => ({ data: { item: commands.item } }),
+}));
+
+vi.mock(import("~/confirmDialog"), async (original) => ({
+  ...(await original()),
+  requestConfirmDialog: async (message: string) => {
+    commands.confirmations.push(message);
+    return true;
+  },
 }));
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
@@ -86,6 +107,61 @@ const nextInitializedFrom = () =>
   });
 
 describe("McpAppFrame", () => {
+  it("keeps eight review autosaves silent and confirms only the Done message", async () => {
+    // why: the shared host's autosave exemption must reach the real web approval handler.
+    // catches: ignoring the host-verified background flag in McpAppFrame.callTool.
+    const path = "/home/reviewer/Documents/repos/demo.research/form.html";
+    const args = { path, version: "v2", state: { path, version: "v2" } };
+    setup(
+      injectMcpAppDocumentBootstrap(`<script>
+      let next = 1;
+      addEventListener("message", event => {
+        if (event.data === "tap") parent.postMessage({ jsonrpc: "2.0", id: next++, method: "tools/call",
+          params: { name: "save_mockup_state", arguments: ${JSON.stringify(args)} } }, "*");
+        if (event.data === "done") parent.postMessage({ jsonrpc: "2.0", id: next++, method: "ui/message",
+          params: { role: "user", content: [{ type: "text", text: "Review complete" }] } }, "*");
+      });
+      parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+      parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+    </script>`),
+    );
+    commands.readOnly = false;
+    commands.item = { type: "dynamic_tool", input: { path, version: "v2" } };
+    const initialized = nextInitializedFrom();
+    const send = vi.fn(async () => undefined);
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "mockup-host",
+          tool: "open_mockup",
+          resourceUri: "ui://mockup-host/shell",
+        }}
+        onSendMessage={send}
+      />,
+    );
+    await expect.element(screen.getByTitle("mockup-host app")).toBeInTheDocument();
+    const frame = (await initialized) as Window;
+    for (let tap = 0; tap < 8; tap++) {
+      frame.postMessage("tap", "*");
+      await vi.waitFor(() =>
+        expect(commands.labels.filter((label) => label.endsWith(":call-tool"))).toHaveLength(
+          tap + 1,
+        ),
+      );
+    }
+    expect(commands.confirmations).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    frame.postMessage("done", "*");
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("Review complete"));
+    expect(commands.confirmations).toHaveLength(1);
+  });
+
   it("keeps a reopened app when the old document's second teardown finishes late", async () => {
     setup(APP_HTML);
     const firstInitialized = nextInitializedFrom();

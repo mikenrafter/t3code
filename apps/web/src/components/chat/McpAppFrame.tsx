@@ -285,13 +285,13 @@ export function McpAppFrame(props: {
       hostVersion: APP_VERSION,
       post: documentLink.post,
       hostContext,
-      callTool: async ({ name, arguments: args }) => {
+      callTool: async ({ name, arguments: args, background }) => {
         const { environmentId, input } = scope();
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        if (!info.value.readOnly && !background) {
           const approved = await ask(
             `${m(msg("Allow {server} to run {tool}?", { server: app.server, tool: info.value.title ?? name }))}\n${JSON.stringify(args, null, 2)}`,
           );
