@@ -1,3 +1,5 @@
+import type { ContextUsageDivider } from "@t3tools/shared/contextUsageDividers";
+import { insertContextDividers } from "./context-dividers";
 import {
   compactAnswerBody,
   compactAnswerLabel,
@@ -425,6 +427,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly contextDividers?: ReadonlyArray<ContextUsageDivider>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -2156,6 +2159,15 @@ function renderFeedEntry(
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+
+  if (entry.type === "context-divider") {
+    return (
+      <ThreadContextDivider
+        label={m(msg("{tokens}k in context", { tokens: entry.tokens / 1000 }))}
+        iconColor={iconSubtleColor}
+      />
+    );
+  }
 
   if (entry.type === "guest-pending") {
     return (
@@ -4102,9 +4114,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         )?.id ?? null)
       : null;
   const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
+  const feedWithContextDividers = useMemo(
+    () => insertContextDividers(presentedFeed, props.contextDividers ?? []),
+    [presentedFeed, props.contextDividers],
+  );
+  const groupedFeed = groupFeed(feedWithContextDividers, {
     workflowOpeningMessageId: workflowOpening?.messageId,
-    setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
+    setupAnchorIndex:
+      props.worktreeSetup || props.preparingWorktree
+        ? feedWithContextDividers.findIndex(
+            (entry) => entry.type === "message" && entry.message.role === "user",
+          )
+        : undefined,
   });
   const questionPositions = (props.pendingQuestions ?? []).map((question) => {
     const target = inboxQuestionTarget(question);
@@ -4451,7 +4472,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // estimatedItemSize tall, and scrolling up through unmeasured content
   // corrects each row's height as it mounts — the feed visibly jumps.
   const getFixedItemSize = (entry: ThreadFeedRow) => {
-    if (entry.type === "guest-pending") return undefined;
+    if (entry.type === "guest-pending" || entry.type === "context-divider") return undefined;
     if (entry.type === "pending-fold") {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined

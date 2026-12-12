@@ -1406,6 +1406,15 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
+  contextUsageHistory: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        usedTokens: NonNegativeInt,
+        updatedAt: Schema.String,
+        reset: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  ),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */
   model: Schema.optional(TrimmedNonEmptyString),

@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./contextUsageDividers": {
+      "types": "./src/contextUsageDividers.ts",
+      "import": "./src/contextUsageDividers.ts"
+    },
+    "./contextUsageHistory": {
+      "types": "./src/contextUsageHistory.ts",
+      "import": "./src/contextUsageHistory.ts"
+    },
     "./timelineMinimapGeometry": {
       "types": "./src/timelineMinimapGeometry.ts",
       "import": "./src/timelineMinimapGeometry.ts"

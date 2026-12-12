@@ -4252,9 +4252,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         updatedAt: "2026-08-29T12:00:00.000Z",
       } as const;
       const replacementUsage = {
-        usedTokens: 18_000,
+        usedTokens: 118_000,
         maxTokens: 200_000,
-        inputTokens: 16_000,
+        inputTokens: 116_000,
         outputTokens: 2_000,
         updatedAt: "2026-08-29T12:00:01.000Z",
       } as const;
@@ -4340,6 +4340,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const replaced = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(replaced.providerTurns[0]?.tokenUsage, replacementUsage);
+      // why: reconnects must retain the earlier crossing even after a turn reports a new band.
+      assert.deepEqual(replaced.providerTurns[0]?.contextUsageHistory, [
+        { usedTokens: initialUsage.usedTokens, updatedAt: initialUsage.updatedAt },
+        { usedTokens: replacementUsage.usedTokens, updatedAt: replacementUsage.updatedAt },
+      ]);
     }),
   );
 

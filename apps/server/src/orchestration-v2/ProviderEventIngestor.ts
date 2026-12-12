@@ -1,3 +1,4 @@
+import { retainContextUsageHistory } from "@t3tools/shared/contextUsageHistory";
 import {
   NodeId,
   CommandId,
@@ -605,18 +606,59 @@ export const layer: Layer.Layer<
                   nodeId: input.event.message.nodeId,
                 }),
               ];
-            case "turn_item.updated":
-              return [
+            case "turn_item.updated": {
+              const item = input.event.turnItem;
+              const events = [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  threadId: input.event.turnItem.threadId,
-                  payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
-                  ),
-                  runId: input.event.turnItem.runId,
-                  nodeId: input.event.turnItem.nodeId,
+                  threadId: item.threadId,
+                  payload: boundFileChangeForStorage(stripUnservedToolOutputImageBytes(item)),
+                  runId: item.runId,
+                  nodeId: item.nodeId,
                 }),
               ];
+              if (
+                item.type === "compaction" &&
+                item.status === "completed" &&
+                item.providerTurnId !== null
+              ) {
+                const { providerTurns } = yield* projections.getThreadRecords(
+                  item.threadId,
+                  ["providerTurns"],
+                  {
+                    providerTurnIds: [item.providerTurnId],
+                  },
+                );
+                const turn = providerTurns[0];
+                const updatedAt = DateTime.formatIso(item.completedAt ?? item.updatedAt);
+                if (
+                  turn !== undefined &&
+                  !(turn.contextUsageHistory ?? []).some(
+                    (sample) => sample.reset && sample.updatedAt === updatedAt,
+                  )
+                ) {
+                  events.push(
+                    yield* makeDomainEvent(input, {
+                      type: "provider-turn.updated",
+                      threadId: item.threadId,
+                      nodeId: turn.nodeId,
+                      payload: {
+                        ...turn,
+                        contextUsageHistory: [
+                          ...(retainContextUsageHistory(turn).contextUsageHistory ?? []),
+                          {
+                            usedTokens: item.afterTokenCount ?? 0,
+                            updatedAt,
+                            reset: true,
+                          },
+                        ],
+                      },
+                    }),
+                  );
+                }
+              }
+              return events;
+            }
             case "runtime_request.updated":
               return [
                 yield* makeDomainEvent(input, {

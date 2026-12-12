@@ -1,3 +1,4 @@
+import { useContextDividers } from "./use-context-dividers";
 import { useTrackThreadQuestions } from "./useThreadQuestionBackBadge";
 import { ThreadStatusPanels } from "./ThreadStatusPanels";
 import { threadPanelIsIdle } from "@t3tools/client-runtime/thread-panels";
@@ -512,6 +513,7 @@ function ThreadDetailBody(
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
+  const contextDividers = useContextDividers(props.selectedThreadDetailRef);
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const devicePreviewCount = useThreadDevicePreviewCount(
     props.environmentId,
@@ -1716,6 +1718,7 @@ function ThreadDetailBody(
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
                   feed={props.selectedThreadFeed}
+                  contextDividers={contextDividers}
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
                   worktreeSetup={props.worktreeSetup}

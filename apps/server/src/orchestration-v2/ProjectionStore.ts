@@ -1,3 +1,4 @@
+import { retainContextUsageHistory } from "@t3tools/shared/contextUsageHistory";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   applyOrchestrationV2ThreadVisit,
@@ -1015,12 +1016,7 @@ function upsertProviderTurn(
   next: OrchestrationV2ProviderTurn,
 ): Array<OrchestrationV2ProviderTurn> {
   const current = turns.find((turn) => turn.id === next.id);
-  return upsertById(turns, {
-    ...next,
-    ...((next.tokenUsage ?? current?.tokenUsage) === undefined
-      ? {}
-      : { tokenUsage: next.tokenUsage ?? current?.tokenUsage }),
-  });
+  return upsertById(turns, retainContextUsageHistory(next, current));
 }
 
 function preserveRunRecordedFields(
@@ -3134,19 +3130,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "provider-turn.updated": {
-              const existingRows =
-                event.payload.tokenUsage === undefined
-                  ? yield* sql<PayloadRow>`
+              const existingRows = yield* sql<PayloadRow>`
                     SELECT payload_json
                     FROM orchestration_v2_projection_provider_turns
                     WHERE provider_turn_id = ${event.payload.id}
                     LIMIT 1
-                  `
-                  : [];
+                  `;
               const existing = existingRows[0];
               const providerTurn =
                 existing === undefined
-                  ? event.payload
+                  ? retainContextUsageHistory(event.payload)
                   : upsertProviderTurn(
                       [yield* decodeProviderTurnPayload(existing.payload_json)],
                       event.payload,
