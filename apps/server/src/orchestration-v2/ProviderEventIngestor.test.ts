@@ -1,3 +1,4 @@
+import { deriveContextUsageDividers } from "@t3tools/shared/contextUsageDividers";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2606,3 +2607,92 @@ it.effect.each([
     assert.isEmpty(persisted);
   }).pipe(Effect.provide(layerFailingWrites(errors))),
 );
+
+// why: compaction must persist a reset before a same-band usage report, including duplicate notifications.
+// catches: dropping the extra provider-turn event leaves only the pre-compaction 100k crossing.
+layer("persists a compaction reset for context dividers", (it) => {
+  it.effect("rearms the same boundary in the stored turn", () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-11T00:00:01.000Z");
+      const compactedAt = DateTime.makeUnsafe("2026-12-11T00:00:02.000Z");
+      const threadEvent = yield* threadCreatedEvent(now);
+      const sink = yield* EventSink.EventSinkV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      yield* sink.write({ events: [threadEvent] });
+      const sessionId = yield* ids.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: threadEvent.threadId,
+      });
+      const turn = {
+        id: ProviderTurnId.make("context-turn"),
+        providerThreadId: ProviderThreadId.make("context-provider-thread"),
+        nodeId: NodeId.make("context-node"),
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running" as const,
+        startedAt: now,
+        completedAt: null,
+        tokenUsage: { usedTokens: 120_000, updatedAt: DateTime.formatIso(now) },
+      };
+      const input = {
+        providerSessionId: sessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: threadEvent.threadId,
+      };
+      yield* ingestor.ingestNormalized({
+        ...input,
+        event: { type: "provider_turn.updated", driver: CODEX_DRIVER, providerTurn: turn },
+      });
+      const compaction: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("compact-context"),
+        threadId: threadEvent.threadId,
+        runId: null,
+        nodeId: turn.nodeId,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: compactedAt,
+        updatedAt: compactedAt,
+        type: "compaction",
+        driver: CODEX_DRIVER,
+        beforeTokenCount: 120_000,
+        afterTokenCount: 30_000,
+      };
+      for (let retry = 0; retry < 2; retry += 1) {
+        yield* ingestor.ingestNormalized({
+          ...input,
+          event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: compaction },
+        });
+      }
+      yield* ingestor.ingestNormalized({
+        ...input,
+        event: {
+          type: "provider_turn.updated",
+          driver: CODEX_DRIVER,
+          providerTurn: {
+            ...turn,
+            tokenUsage: { usedTokens: 120_000, updatedAt: "2026-12-11T00:00:03.000Z" },
+          },
+        },
+      });
+      const stored = yield* store.getThreadProjection(threadEvent.threadId);
+      assert.deepEqual(stored.providerTurns[0]?.contextUsageHistory, [
+        { usedTokens: 120_000, updatedAt: "2026-12-11T00:00:01.000Z" },
+        { usedTokens: 30_000, updatedAt: "2026-12-11T00:00:02.000Z", reset: true },
+        { usedTokens: 120_000, updatedAt: "2026-12-11T00:00:03.000Z" },
+      ]);
+      assert.deepEqual(
+        deriveContextUsageDividers(stored.providerTurns).map(({ tokens }) => tokens),
+        [100_000, 100_000],
+      );
+    }),
+  );
+});

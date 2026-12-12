@@ -28,6 +28,24 @@ export function getQuestionBackBadge(input: {
   return count === 0 ? null : { count, label: count > 9 ? "9+" : String(count) };
 }
 
+/**
+ * A full-screen app stands apart from the thread that opened it, so that thread's requests
+ * count too. Approvals are not inbox questions; one waiting there counts once.
+ */
+export function getAppBackBadge(input: {
+  readonly origin: QuestionThread;
+  readonly originAwaiting: boolean;
+  readonly openQuestions: readonly OpenQuestion[];
+  readonly seen: SeenQuestionRequests;
+}): { readonly count: number; readonly label: string } | null {
+  const unseen = input.openQuestions.filter(
+    (question) => !input.seen[question.environmentId]?.includes(question.requestId),
+  ).length;
+  const originListed = input.openQuestions.some((question) => isInThread(question, input.origin));
+  const count = unseen + (input.originAwaiting && !originListed ? 1 : 0);
+  return count === 0 ? null : { count, label: count > 9 ? "9+" : String(count) };
+}
+
 function isInThread(question: OpenQuestion, thread: QuestionThread): boolean {
   return question.environmentId === thread.environmentId && question.threadId === thread.threadId;
 }

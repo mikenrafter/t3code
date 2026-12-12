@@ -48,6 +48,15 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 const REQUESTING_URL = `data:text/html,${encodeURIComponent(`<script>${HOST_REQUESTS}</script><iframe srcdoc="x"></iframe>`)}`;
 
+// Asks for full screen on a click inside its own frame, as a mock-up viewer does.
+const FULLSCREEN_APP_HTML = injectMcpAppDocumentBootstrap(`<script>
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+addEventListener("click", () => {
+  parent.postMessage({ jsonrpc: "2.0", id: "full", method: "ui/request-display-mode", params: { mode: "fullscreen" } }, "*");
+});
+document.body.style.minHeight = "100vh";
+</script>`);
+
 const asset = vi.hoisted(() => ({ html: "" }));
 const commands = vi.hoisted(() => ({
   labels: [] as Array<string>,
@@ -160,6 +169,41 @@ describe("McpAppFrame", () => {
     frame.postMessage("done", "*");
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("Review complete"));
     expect(commands.confirmations).toHaveLength(1);
+  });
+
+  // First: input on the host page within the last few seconds refuses full screen.
+  it("stays full screen when a request for the user arrives, and offers a way to it", async () => {
+    setup(FULLSCREEN_APP_HTML);
+    const element = (awaitingUser: boolean) => (
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+        awaitingUser={awaitingUser}
+      />
+    );
+    await using screen = await render(element(false));
+    await userEvent.click(screen.getByTitle("Demo app"));
+    await expect.element(screen.getByRole("button", { name: "Exit full screen" })).toBeVisible();
+
+    // A secret request, ask_async question or approval arrives for this thread.
+    await screen.rerender(element(true));
+    await expect.element(screen.getByRole("button", { name: "Exit full screen" })).toBeVisible();
+    const showRequest = screen.getByRole("button", { name: "Agent needs you" });
+    await expect.element(showRequest).toBeVisible();
+
+    await userEvent.click(showRequest);
+    expect(screen.getByRole("button", { name: "Exit full screen" }).query()).toBeNull();
+    expect(document.querySelector("[data-mcp-app-fullscreen]")).toBeNull();
   });
 
   it("keeps a reopened app when the old document's second teardown finishes late", async () => {

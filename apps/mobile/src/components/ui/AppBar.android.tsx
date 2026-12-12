@@ -10,6 +10,7 @@ import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { AppBarBackBadge } from "./AppBarBackBadge";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
@@ -194,11 +195,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       backBadge={props.backBadge}
       leading={
         (props.onClose ? (
-          <AndroidHeaderIconButton
-            accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
-            icon="xmark"
-            onPress={props.onClose}
-          />
+          props.backBadge ? (
+            <AppBarBackBadge badge={props.backBadge} icon="xmark" onPress={props.onClose} />
+          ) : (
+            <AndroidHeaderIconButton
+              accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
+              icon="xmark"
+              onPress={props.onClose}
+            />
+          )
         ) : undefined) ??
         props.leading ??
         // Only a real button: any leading content takes the bar's navigation slot.

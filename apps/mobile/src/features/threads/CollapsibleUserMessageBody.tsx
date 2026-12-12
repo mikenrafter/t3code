@@ -15,8 +15,15 @@ const FOLDED_HEIGHT = 176;
 // Fold only when opening at least doubles what is on screen, matching web's useTallEnoughToFold.
 const isTallEnoughToFold = (height: number) => height >= FOLDED_HEIGHT * 2;
 
+// The feed unmounts rows that leave its draw window. A remounted row that forgot it was folded
+// renders unfolded for a frame, the list moves the scroll offset to cover that height, and
+// the reader lands far below where they were. Remember each message's last measurement instead.
+const measuredFoldability = new Map<string, boolean>();
+
 export function CollapsibleUserMessageBody(props: {
   readonly collapsible: boolean;
+  /** Stable per message; keeps the fold decision across remounts. */
+  readonly foldKey: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
@@ -24,14 +31,22 @@ export function CollapsibleUserMessageBody(props: {
 }) {
   const gradientId = `user-message-fade-${useId().replaceAll(":", "")}`;
   const contentRef = useRef<ViewInstance>(null);
-  const [tallEnough, setTallEnough] = useState(false);
+  const { foldKey } = props;
+  const [tallEnough, setTallEnough] = useState(() => measuredFoldability.get(foldKey) ?? false);
+  const measure = (height: number) => {
+    const next = isTallEnoughToFold(height);
+    measuredFoldability.set(foldKey, next);
+    setTallEnough(next);
+  };
+  const canCollapse = props.collapsible && tallEnough;
+  const collapsed = canCollapse && !props.expanded;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
   useLayoutEffect(() => {
     const height = contentRef.current?.getBoundingClientRect().height;
-    if (height !== undefined) setTallEnough(isTallEnoughToFold(height));
+    // A remembered fold renders clipped, so its height here says nothing new.
+    if (height !== undefined && !collapsed) measure(height);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- measures once per mount
   }, []);
-  const canCollapse = props.collapsible && tallEnough;
-  const collapsed = canCollapse && !props.expanded;
 
   return (
     <View>
@@ -40,7 +55,7 @@ export function CollapsibleUserMessageBody(props: {
           ref={contentRef}
           onLayout={(event: LayoutChangeEvent) => {
             // Folded, Yoga reports the clipped height, which would read as short and unfold it in a loop.
-            if (!collapsed) setTallEnough(isTallEnoughToFold(event.nativeEvent.layout.height));
+            if (!collapsed) measure(event.nativeEvent.layout.height);
           }}
         >
           {props.children}

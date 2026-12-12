@@ -888,3 +888,19 @@ it("still lands and finishes a folded ordinary message jump", async () => {
   expect(onLanded).toHaveBeenCalledTimes(1);
   expect(pendingThreadJump(threadKey)).toBeNull();
 });
+
+// why: the shipped feed must actually include the persisted boundaries, and leave messages in order.
+it("renders a context divider in the native feed", () => {
+  act(() =>
+    root.render(
+      <ThreadFeed
+        {...props}
+        contextDividers={[
+          { id: "context:threshold", tokens: 100_000, createdAt: "2026-12-11T00:00:00.000Z" },
+        ]}
+      />,
+    ),
+  );
+  expect(list().data.map((entry) => entry.type)).toContain("context-divider");
+  expect(list().data.at(-1)).toMatchObject({ type: "context-divider", tokens: 100_000 });
+});

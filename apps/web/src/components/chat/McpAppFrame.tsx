@@ -185,14 +185,9 @@ export function McpAppFrame(props: {
   }));
   const hostRef = useRef<McpAppHost | null>(null);
 
-  const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
-  if (stepAsideFor !== props.awaitingUser) {
-    setStepAsideFor(props.awaitingUser);
-    if (props.awaitingUser === true) setDisplayMode("inline");
-  }
   // The box is in the top layer exactly while its full-screen chrome is
-  // mounted, so every way out of full screen (including the step-aside above,
-  // decided during render) closes the popover and releases the timeline pin.
+  // mounted, so every way out of full screen closes the popover and releases
+  // the timeline pin.
   const attachFullscreenChrome = (chrome: HTMLDivElement) => {
     const box = chrome.parentElement;
     if (box === null) return;
@@ -349,7 +344,6 @@ export function McpAppFrame(props: {
             document.activeElement !== frameRef.current ||
             !navigator.userActivation?.isActive ||
             performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
-            readLive().props.awaitingUser === true ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
@@ -489,14 +483,22 @@ export function McpAppFrame(props: {
             className="flex h-10 shrink-0 items-center justify-between border-border border-b px-3 text-sm"
           >
             <span className="truncate">{app.server}</span>
-            <Button
-              aria-label={gt("Exit full screen")}
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => setDisplayMode("inline")}
-            >
-              <Minimize2Icon className="size-4" />
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              {/* A request for the user waits below; full screen stays until they go to it. */}
+              {props.awaitingUser === true ? (
+                <Button size="xs" onClick={() => setDisplayMode("inline")}>
+                  <T>Agent needs you</T>
+                </Button>
+              ) : null}
+              <Button
+                aria-label={gt("Exit full screen")}
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => setDisplayMode("inline")}
+              >
+                <Minimize2Icon className="size-4" />
+              </Button>
+            </div>
           </div>
         ) : null}
         {navigatedAway ? (

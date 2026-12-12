@@ -4320,6 +4320,7 @@
   "81ceeceeb521bba6": "Mudar para {mode}",
   "6ebd73c7bfb58bb7": "App",
   "7e072f3b5535dc99": "Sair da tela cheia",
+  "eece6b6fa40bb31f": "{count, plural, one {Sair da tela cheia, {count} solicitação pendente} other {Sair da tela cheia, {count} solicitações pendentes}}",
   "d3a4862f72c90c1e": "Este app não pode ser exibido.",
   "ced684880c2e1961": "Permitir que {server} execute {tool}?",
   "908efcecc448d693": "Permitir",

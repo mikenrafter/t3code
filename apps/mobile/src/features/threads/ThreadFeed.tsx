@@ -1,3 +1,5 @@
+import type { ContextUsageDivider } from "@t3tools/shared/contextUsageDividers";
+import { insertContextDividers } from "./context-dividers";
 import {
   compactAnswerBody,
   compactAnswerLabel,
@@ -11,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { THREAD_STATUS_BAR_HEIGHT } from "./panels.logic";
 import { AsyncQuestionCard } from "./ThreadQuestionAndWorkQueue";
+import { createFeedJumpTrace } from "./feedJumpTrace";
 import {
   ThreadWorkQueueBanner,
   WORK_QUEUE_BANNER_INSET,
@@ -424,6 +427,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly contextDividers?: ReadonlyArray<ContextUsageDivider>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -2156,6 +2160,15 @@ function renderFeedEntry(
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
 
+  if (entry.type === "context-divider") {
+    return (
+      <ThreadContextDivider
+        label={m(msg("{tokens}k in context", { tokens: entry.tokens / 1000 }))}
+        iconColor={iconSubtleColor}
+      />
+    );
+  }
+
   if (entry.type === "guest-pending") {
     return (
       <ThreadGuestPendingMessage
@@ -2746,6 +2759,7 @@ function renderFeedEntry(
                     >
                       <CollapsibleUserMessageBody
                         collapsible={foldRowId === null}
+                        foldKey={`message:${message.id}`}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
                           props.onToggleUserMessage(`message:${message.id}`, entry.id)
@@ -4010,11 +4024,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const [jumpTrace] = useState(() => createFeedJumpTrace());
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    jumpTrace.scrolled(feedThreadKey, event.nativeEvent.contentOffset.y, feedJumpContext);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -4098,9 +4114,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         )?.id ?? null)
       : null;
   const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
+  const feedWithContextDividers = useMemo(
+    () => insertContextDividers(presentedFeed, props.contextDividers ?? []),
+    [presentedFeed, props.contextDividers],
+  );
+  const groupedFeed = groupFeed(feedWithContextDividers, {
     workflowOpeningMessageId: workflowOpening?.messageId,
-    setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
+    setupAnchorIndex:
+      props.worktreeSetup || props.preparingWorktree
+        ? feedWithContextDividers.findIndex(
+            (entry) => entry.type === "message" && entry.message.role === "user",
+          )
+        : undefined,
   });
   const questionPositions = (props.pendingQuestions ?? []).map((question) => {
     const target = inboxQuestionTarget(question);
@@ -4172,6 +4197,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (!list) return;
     let cancelled = false;
+    jumpTrace.programmatic(jumpToQuestion != null ? "jump-to-question" : "jump-to-message");
     const positioning =
       index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
     void Promise.resolve(positioning).then(() => {
@@ -4324,11 +4350,48 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
-  const handleItemSizeChanged = () => {
+  const handleItemSizeChanged = (info: {
+    readonly size: number;
+    readonly previous: number;
+    readonly itemKey: string;
+    readonly itemData: (typeof groupedFeed)[number];
+  }) => {
+    jumpTrace.sizeChanged({
+      key: info.itemKey,
+      type: info.itemData.type,
+      from: info.previous,
+      to: info.size,
+    });
     if (disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
     }
   };
+
+  // Read only when a jump is reported.
+  function feedJumpContext() {
+    const state = listRef.current?.getState();
+    const top = state?.data[state.start] as (typeof groupedFeed)[number] | undefined;
+    return {
+      thread: feedThreadKey,
+      settling,
+      followingEnd: state?.isFollowingEnd,
+      atEnd: state?.isAtEnd,
+      distanceFromEnd: state === undefined ? undefined : Math.round(state.distanceFromEnd),
+      contentLength: state === undefined ? undefined : Math.round(state.contentLength),
+      viewport: state === undefined ? undefined : Math.round(state.scrollLength),
+      maintainScrollAtEnd: !(jumpReady || jumpToQuestion != null),
+      jumpToMessage: jumpToMessageId != null,
+      jumpToQuestion: jumpToQuestion != null,
+      disclosure: disclosureMotionRef.current
+        ? disclosureMotionRef.current.playing
+          ? "playing"
+          : "held"
+        : null,
+      top: top === undefined ? null : { key: top.id, type: top.type },
+      rows: state?.data.length,
+      keyboardLift: props.sendingWithKeyboard ? "persistent" : "whenAtEnd",
+    };
+  }
 
   const onCopyWorkRow = (rowId: string, value: string) => {
     copyTextWithHaptic(value, {
@@ -4409,7 +4472,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // estimatedItemSize tall, and scrolling up through unmeasured content
   // corrects each row's height as it mounts — the feed visibly jumps.
   const getFixedItemSize = (entry: ThreadFeedRow) => {
-    if (entry.type === "guest-pending") return undefined;
+    if (entry.type === "guest-pending" || entry.type === "context-divider") return undefined;
     if (entry.type === "pending-fold") {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined
@@ -4667,6 +4730,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onScrollBeginDrag={jumpTrace.dragStart}
+            onScrollEndDrag={jumpTrace.dragEnd}
+            onMomentumScrollBegin={jumpTrace.momentumStart}
+            onMomentumScrollEnd={jumpTrace.momentumEnd}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
