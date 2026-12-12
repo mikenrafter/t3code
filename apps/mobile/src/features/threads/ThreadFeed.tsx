@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { THREAD_STATUS_BAR_HEIGHT } from "./panels.logic";
 import { AsyncQuestionCard } from "./ThreadQuestionAndWorkQueue";
+import { createFeedJumpTrace } from "./feedJumpTrace";
 import {
   ThreadWorkQueueBanner,
   WORK_QUEUE_BANNER_INSET,
@@ -4010,11 +4011,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const [jumpTrace] = useState(() => createFeedJumpTrace());
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    jumpTrace.scrolled(feedThreadKey, event.nativeEvent.contentOffset.y, feedJumpContext);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -4172,6 +4175,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (!list) return;
     let cancelled = false;
+    jumpTrace.programmatic(jumpToQuestion != null ? "jump-to-question" : "jump-to-message");
     const positioning =
       index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
     void Promise.resolve(positioning).then(() => {
@@ -4324,11 +4328,48 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
-  const handleItemSizeChanged = () => {
+  const handleItemSizeChanged = (info: {
+    readonly size: number;
+    readonly previous: number;
+    readonly itemKey: string;
+    readonly itemData: (typeof groupedFeed)[number];
+  }) => {
+    jumpTrace.sizeChanged({
+      key: info.itemKey,
+      type: info.itemData.type,
+      from: info.previous,
+      to: info.size,
+    });
     if (disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
     }
   };
+
+  // Read only when a jump is reported.
+  function feedJumpContext() {
+    const state = listRef.current?.getState();
+    const top = state?.data[state.start] as (typeof groupedFeed)[number] | undefined;
+    return {
+      thread: feedThreadKey,
+      settling,
+      followingEnd: state?.isFollowingEnd,
+      atEnd: state?.isAtEnd,
+      distanceFromEnd: state === undefined ? undefined : Math.round(state.distanceFromEnd),
+      contentLength: state === undefined ? undefined : Math.round(state.contentLength),
+      viewport: state === undefined ? undefined : Math.round(state.scrollLength),
+      maintainScrollAtEnd: !(jumpReady || jumpToQuestion != null),
+      jumpToMessage: jumpToMessageId != null,
+      jumpToQuestion: jumpToQuestion != null,
+      disclosure: disclosureMotionRef.current
+        ? disclosureMotionRef.current.playing
+          ? "playing"
+          : "held"
+        : null,
+      top: top === undefined ? null : { key: top.id, type: top.type },
+      rows: state?.data.length,
+      keyboardLift: props.sendingWithKeyboard ? "persistent" : "whenAtEnd",
+    };
+  }
 
   const onCopyWorkRow = (rowId: string, value: string) => {
     copyTextWithHaptic(value, {
@@ -4667,6 +4708,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onScrollBeginDrag={jumpTrace.dragStart}
+            onScrollEndDrag={jumpTrace.dragEnd}
+            onMomentumScrollBegin={jumpTrace.momentumStart}
+            onMomentumScrollEnd={jumpTrace.momentumEnd}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
